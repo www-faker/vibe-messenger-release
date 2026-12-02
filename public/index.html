@@ -127,10 +127,9 @@
               <p id="chat-sub" class="muted"></p>
             </div>
           </button>
-          <div class="chat-actions">
-            <button id="add-member-btn" class="btn ghost">Add member</button>
-            <button id="leave-btn" class="btn ghost danger">Leave</button>
-          </div>
+          <button id="chat-menu-btn" class="icon-btn chat-menu-btn" type="button" title="More options" aria-label="More options">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg>
+          </button>
         </header>
 
         <div id="messages" class="messages">
@@ -259,6 +258,45 @@
       </div>
       <p class="muted small-text">Deleting your account permanently removes your profile, messages, photos, videos, notes and direct chats.</p>
     </section>
+  </dialog>
+
+  <!-- Group info: photo, name, description, members -->
+  <dialog id="group-info-dialog" class="dialog wide group-info" aria-labelledby="gi-title">
+    <div class="settings-head">
+      <h3 id="gi-title">Group info</h3>
+      <button type="button" class="icon-btn" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="gi-top">
+      <div id="gi-photo"></div>
+      <div class="row-btns">
+        <button id="gi-photo-btn" type="button" class="btn primary small">Change photo</button>
+        <button id="gi-photo-remove" type="button" class="btn ghost small">Remove photo</button>
+      </div>
+      <input id="gi-photo-input" type="file" accept="image/*" hidden />
+    </div>
+    <form id="gi-form" novalidate>
+      <label>Group name
+        <input id="gi-name" maxlength="50" required />
+      </label>
+      <label>Description
+        <textarea id="gi-about" rows="3" maxlength="300" placeholder="What is this group about?"></textarea>
+      </label>
+      <div class="about-actions">
+        <span id="gi-count" class="muted small-text">0 / 300</span>
+        <button id="gi-save" type="submit" class="btn primary small" disabled>Save</button>
+      </div>
+    </form>
+    <section class="settings-section">
+      <div class="gi-members-head">
+        <h4 id="gi-members-title">Members</h4>
+        <button id="gi-add" type="button" class="btn ghost small">+ Add member</button>
+      </div>
+      <ul id="gi-members" class="list compact"></ul>
+      <p id="gi-created" class="muted small-text"></p>
+    </section>
+    <button id="gi-leave" type="button" class="btn ghost danger block">Leave group</button>
   </dialog>
 
   <!-- Profile card: opens when you click someone's name or picture -->

@@ -191,7 +191,17 @@ function chatAvatar(chat, cls = '') {
   if (chat.isSelf) return iconAvatar(ICON_BOOKMARK, cls, 'self');
   if (chat.isGroup) {
     const node = iconAvatar(ICON_GROUP, cls);
-    node.style.background = colorFor(chat.name);
+    node.style.background = colorFor(String(chat.id));
+    if (chat.photoV) {
+      const img = el('img', { src: `/api/chats/${chat.id}/photo?v=${chat.photoV}`, alt: '' });
+      img.addEventListener('error', async () => {
+        if (!img.dataset.retried && (await refreshTokens())) {
+          img.dataset.retried = '1';
+          img.src = `/api/chats/${chat.id}/photo?v=${chat.photoV}&r=${Date.now()}`;
+        } else img.remove(); // fall back to the group icon
+      });
+      node.append(img);
+    }
     return node;
   }
   return avatar(chat.members.find((m) => m.id !== state.me.id), cls);
@@ -484,11 +494,11 @@ function renderChatHeader() {
     : chat.isGroup
       ? `${chat.members.length} members · ${chat.members.map((m) => (m.id === state.me.id ? 'you' : m.username)).join(', ')}`
       : 'Direct message';
-  $('#add-member-btn').classList.toggle('hidden', !chat.isGroup);
-  $('#leave-btn').classList.toggle('hidden', !chat.isGroup);
-  // Direct chats: click the name or picture at the top to see their profile.
-  $('#chat-header-who').classList.toggle('clickable', !chat.isGroup);
-  $('#chat-header-who').title = chat.isGroup ? '' : chat.isSelf ? 'View your profile' : `View ${chatName(chat)}'s profile`;
+  $('#chat-menu-btn').classList.toggle('hidden', !!chat.isSelf);
+  // Click the name or picture at the top: someone's profile, or the group's info.
+  $('#chat-header-who').classList.add('clickable');
+  $('#chat-header-who').title = chat.isGroup ? 'Group info' : chat.isSelf ? 'View your profile' : `View ${chatName(chat)}'s profile`;
+  if ($('#group-info-dialog').open && state.giChatId === chat.id) renderGroupInfo();
 }
 
 function headerProfileTarget() {
@@ -496,6 +506,24 @@ function headerProfileTarget() {
   if (!chat || chat.isGroup) return null;
   return chat.isSelf ? state.me.id : chat.members.find((m) => m.id !== state.me.id)?.id;
 }
+
+// The ⋮ button at the top right of a chat.
+$('#chat-menu-btn').addEventListener('click', () => {
+  const chat = state.chats.get(state.activeId);
+  if (!chat) return;
+  if (chat.isGroup) {
+    openSheet(chat.name, [
+      ['ℹ️ Group info', () => openGroupInfo(chat.id)],
+      ['🖼️ Change group photo', () => pickGroupPhoto(chat.id)],
+      ['✎ Rename group', () => openGroupInfo(chat.id, 'name')],
+      ['+ Add member', () => openAddMember(chat.id)],
+      ['🚪 Leave group', () => leaveGroup(chat.id), 'danger'],
+    ]);
+  } else {
+    const other = chat.members.find((m) => m.id !== state.me.id);
+    openSheet(chatName(chat), [['👤 View profile', () => openProfile(other?.id)]]);
+  }
+});
 
 async function openChat(id) {
   if (!state.chats.has(id)) return;
@@ -690,7 +718,6 @@ function renderMessage(m, mine, first, isGroup) {
 }
 
 function openMessageSheet(m, mine) {
-  const sheet = $('#msg-sheet');
   const items = [];
   if (m.content) {
     items.push(['📋 Copy text', async () => {
@@ -707,7 +734,13 @@ function openMessageSheet(m, mine) {
     items.push(['🗑 Delete', () => removeMessage(m), 'danger']);
   }
   if (!items.length) return;
-  $('#sheet-preview').textContent = m.content || (m.media?.kind === 'video' ? '🎬 Video' : '📷 Photo');
+  openSheet(m.content || (m.media?.kind === 'video' ? '🎬 Video' : '📷 Photo'), items);
+}
+
+// Bottom menu (centred on big screens). items: [label, action, 'danger'?]
+function openSheet(title, items) {
+  const sheet = $('#msg-sheet');
+  $('#sheet-preview').textContent = title;
   $('#sheet-actions').replaceChildren(
     ...items.map(([label, run, cls]) =>
       el('button', { type: 'button', class: `sheet-btn${cls ? ' ' + cls : ''}`, text: label, onclick: () => { sheet.close(); run(); } }),
@@ -1220,8 +1253,8 @@ $('#group-form').addEventListener('submit', async (e) => {
   }
 });
 
-$('#add-member-btn').addEventListener('click', () => {
-  const chat = state.chats.get(state.activeId);
+function openAddMember(chatId) {
+  const chat = state.chats.get(chatId);
   if (!chat) return;
   const inChat = new Set(chat.members.map((m) => m.id));
   const candidates = state.friends.friends.filter((f) => !inChat.has(f.id));
@@ -1257,22 +1290,151 @@ $('#add-member-btn').addEventListener('click', () => {
       : [el('li', { class: 'empty', text: 'All your friends are already in this group.' })]),
   );
   memberDialog.showModal();
-});
+}
 
-$('#leave-btn').addEventListener('click', () => {
-  const chat = state.chats.get(state.activeId);
+function leaveGroup(chatId) {
+  const chat = state.chats.get(chatId);
   if (!chat) return;
   confirmAction({
     action: 'Leave group',
     detail: `You'll leave "${chat.name}" and stop getting its messages. A friend in the group can add you back.`,
     run: async () => {
       await api(`/chats/${chat.id}/leave`, { method: 'POST' });
+      $('#group-info-dialog').close();
       removeChat(chat.id);
     },
   });
+}
+
+/* ---------- Group info ---------- */
+function openGroupInfo(chatId, focus) {
+  const chat = state.chats.get(chatId);
+  if (!chat?.isGroup) return;
+  state.giChatId = chatId;
+  $('#gi-name').value = chat.name;
+  $('#gi-about').value = chat.about || '';
+  renderGroupInfo();
+  $('#group-info-dialog').showModal();
+  if (focus === 'name') {
+    $('#gi-name').focus();
+    $('#gi-name').select();
+  }
+}
+
+function renderGroupInfo() {
+  const chat = state.chats.get(state.giChatId);
+  if (!chat) return $('#group-info-dialog').close();
+  $('#gi-photo').replaceChildren(chatAvatar(chat, 'xl'));
+  $('#gi-photo-remove').classList.toggle('hidden', !chat.photoV);
+  // Only overwrite the fields if the user isn't editing them.
+  if (!giDirty()) {
+    $('#gi-name').value = chat.name;
+    $('#gi-about').value = chat.about || '';
+  }
+  updateGroupInfoForm();
+  const iAmAdmin = chat.createdBy === state.me.id;
+  $('#gi-members-title').textContent = `${chat.members.length} member${chat.members.length === 1 ? '' : 's'}`;
+  $('#gi-members').replaceChildren(
+    ...chat.members.map((u) => {
+      const tags = [];
+      if (u.id === chat.createdBy) tags.push(el('span', { class: 'tag', text: 'Admin' }));
+      if (u.id === state.me.id) tags.push(el('span', { class: 'tag muted-tag', text: 'You' }));
+      const remove =
+        iAmAdmin && u.id !== state.me.id
+          ? smallBtn('Remove', () =>
+              confirmAction({
+                action: 'Remove from group',
+                detail: `${u.username} will be removed from "${chat.name}". They can be added back later.`,
+                run: async () => {
+                  const { chat: updated } = await api(`/chats/${chat.id}/remove`, { method: 'POST', body: { userId: u.id } });
+                  applyChat(updated);
+                },
+              }), 'danger')
+          : null;
+      return personRow(u, ...tags, remove);
+    }),
+  );
+  $('#gi-created').textContent = `Created ${new Date(chat.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}`;
+}
+
+function giDirty() {
+  const chat = state.chats.get(state.giChatId);
+  return !!chat && ($('#gi-name').value.trim() !== chat.name || $('#gi-about').value.trim() !== (chat.about || ''));
+}
+function updateGroupInfoForm() {
+  const len = [...$('#gi-about').value].length;
+  $('#gi-count').textContent = `${len} / 300`;
+  $('#gi-count').classList.toggle('over', len > 300);
+  $('#gi-save').disabled = !giDirty() || !$('#gi-name').value.trim() || len > 300;
+}
+$('#gi-name').addEventListener('input', updateGroupInfoForm);
+$('#gi-about').addEventListener('input', updateGroupInfoForm);
+
+function applyChat(chat) {
+  const prev = state.chats.get(chat.id);
+  if (prev?.lastMessage && (!chat.lastMessage || prev.lastMessage.id > chat.lastMessage.id)) chat.lastMessage = prev.lastMessage;
+  state.chats.set(chat.id, chat);
+  renderChatList();
+  if (state.activeId === chat.id) renderChatHeader();
+  if ($('#group-info-dialog').open && state.giChatId === chat.id) renderGroupInfo();
+}
+
+$('#gi-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const chat = state.chats.get(state.giChatId);
+  if (!chat || $('#gi-save').disabled) return;
+  $('#gi-save').disabled = true;
+  try {
+    const { chat: updated } = await api(`/chats/${chat.id}`, {
+      method: 'PATCH',
+      body: { name: $('#gi-name').value, about: $('#gi-about').value },
+    });
+    $('#gi-name').value = updated.name;
+    $('#gi-about').value = updated.about || '';
+    applyChat(updated);
+    toast('Group info saved');
+  } catch (err) {
+    toast(err.message, true);
+    updateGroupInfoForm();
+  }
 });
 
+function pickGroupPhoto(chatId) {
+  state.giChatId = chatId;
+  $('#gi-photo-input').click();
+}
+$('#gi-photo-btn').addEventListener('click', () => $('#gi-photo-input').click());
+$('#gi-photo-input').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  const chatId = state.giChatId;
+  if (!file || !chatId) return;
+  const btn = $('#gi-photo-btn');
+  btn.disabled = true;
+  try {
+    const blob = await makeAvatar(file); // cropped to a square, 125x125
+    const { chat } = await api(`/chats/${chatId}/photo`, { method: 'PUT', raw: blob, contentType: 'image/jpeg' });
+    applyChat(chat);
+    toast('Group photo updated');
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+$('#gi-photo-remove').addEventListener('click', () => {
+  const chatId = state.giChatId;
+  confirmAction({
+    action: 'Remove group photo',
+    detail: 'The group photo will be replaced by the group icon for everyone.',
+    run: async () => applyChat((await api(`/chats/${chatId}/photo`, { method: 'DELETE' })).chat),
+  });
+});
+$('#gi-add').addEventListener('click', () => openAddMember(state.giChatId));
+$('#gi-leave').addEventListener('click', () => leaveGroup(state.giChatId));
+
 function removeChat(id) {
+  if (state.giChatId === id) $('#group-info-dialog').close();
   state.chats.delete(id);
   state.messages.delete(id);
   state.unread.delete(id);
@@ -1492,7 +1654,7 @@ async function openProfile(userId) {
     const incoming = state.friends?.incoming?.some((u) => u.id === profile.id);
     actions.push(el('button', {
       type: 'button', class: 'btn primary', disabled: pending,
-      text: pending ? 'Friend request sent' : incoming ? '✓ Accept friend request' : '＋ Add friend',
+      text: pending ? 'Friend request sent' : incoming ? '✓ Accept friend request' : '+ Add friend',
       onclick: async (e) => {
         e.currentTarget.disabled = true;
         try {
@@ -1514,7 +1676,11 @@ $('#profile-dialog').addEventListener('close', () => (profileShownId = null));
 $('#profile-dialog').addEventListener('click', (e) => {
   if (e.target.id === 'profile-dialog') $('#profile-dialog').close(); // click outside the card
 });
-$('#chat-header-who').addEventListener('click', () => openProfile(headerProfileTarget()));
+$('#chat-header-who').addEventListener('click', () => {
+  const chat = state.chats.get(state.activeId);
+  if (chat?.isGroup) openGroupInfo(chat.id);
+  else openProfile(headerProfileTarget());
+});
 $('#me-who').addEventListener('click', () => openProfile(state.me.id));
 
 $('#settings-btn').addEventListener('click', async () => {
@@ -1709,13 +1875,7 @@ function handleEvent(ev) {
       applyMessage(ev.message);
       break;
     case 'chat:upsert': {
-      const prev = state.chats.get(ev.chat.id);
-      // Keep our newer lastMessage if the event carries an older one.
-      if (prev?.lastMessage && (!ev.chat.lastMessage || prev.lastMessage.id > ev.chat.lastMessage.id))
-        ev.chat.lastMessage = prev.lastMessage;
-      state.chats.set(ev.chat.id, ev.chat);
-      renderChatList();
-      if (state.activeId === ev.chat.id) renderChatHeader();
+      applyChat(ev.chat); // keeps our newer lastMessage if the event carries an older one
       break;
     }
     case 'chat:remove':

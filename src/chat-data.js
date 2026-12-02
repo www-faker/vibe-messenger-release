@@ -2,7 +2,7 @@
 import { q } from './db.js';
 import { HttpError } from './security.js';
 import { MAX_MESSAGE_LENGTH, MEDIA_MARK, UUID_RE } from './config.js';
-import { EXT, mediaFileName } from './files.js';
+import { EXT, mediaFileName, groupPhotoVersion, readGroupAboutSync } from './files.js';
 
 export const MSG_COLS =
   'm.id, m.chat_id, m.sender_id, u.username AS sender, m.content, m.created_at, m.edited_at, m.deleted';
@@ -59,6 +59,8 @@ export function shapeChat(c, members, last) {
     isSelf: typeof c.dm_key === 'string' && c.dm_key.startsWith('self:'),
     createdBy: c.created_by,
     createdAt: c.created_at,
+    // Groups: photo version (0 = no photo) and description, stored as files in the group's folder.
+    ...(c.is_group ? { photoV: groupPhotoVersion(c.id), about: readGroupAboutSync(c.id) } : {}),
     members,
     lastMessage: last ? shapeMessage(last) : null,
   };

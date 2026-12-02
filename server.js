@@ -14,6 +14,7 @@ import accountRoutes from './src/routes/account.js';
 import socialRoutes from './src/routes/social.js';
 import messageRoutes from './src/routes/messages.js';
 import noteRoutes from './src/routes/notes.js';
+import groupRoutes from './src/routes/groups.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -62,7 +63,7 @@ app.use('/api', (req, res, next) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/notes', requireUser, noteRoutes);
-app.use('/api', requireUser, accountRoutes, socialRoutes, messageRoutes);
+app.use('/api', requireUser, accountRoutes, socialRoutes, groupRoutes, messageRoutes);
 app.use('/api', () => {
   throw new HttpError(404, 'Not found');
 });

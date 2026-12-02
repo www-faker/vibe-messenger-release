@@ -57,6 +57,7 @@
 /* ===================== Base ===================== */
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
+body { overflow-x: clip; } /* last line of defence: the page itself never scrolls sideways */
 body {
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, sans-serif;
   background: var(--bg);
@@ -210,9 +211,10 @@ label input { margin-top: 6px; color: var(--text); font-weight: 400; font-size: 
 .field-hint.good::before { content: '✓ '; color: var(--ok); font-weight: 700; }
 
 /* ===================== App layout ===================== */
-.app { display: grid; grid-template-columns: 320px 1fr; height: 100vh; height: 100dvh; }
+.app { display: grid; grid-template-columns: 320px minmax(0, 1fr); height: 100vh; height: 100dvh; }
 
 .sidebar {
+  min-width: 0;
   background: var(--sidebar);
   color: var(--sidebar-text);
   display: flex; flex-direction: column;
@@ -269,7 +271,8 @@ label input { margin-top: 6px; color: var(--text); font-weight: 400; font-size: 
 .chat-item:hover { background: var(--sidebar-hover); }
 .chat-item.active { background: var(--sidebar-active); }
 .chat-item .info { flex: 1; min-width: 0; }
-.chat-item .top { display: flex; justify-content: space-between; gap: 8px; }
+.chat-item .top { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+.chat-item .bottom > *:first-child { min-width: 0; }
 .chat-item .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-item .time { font-size: 12px; color: var(--sidebar-muted); flex: none; }
 .chat-item .bottom { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin-top: 2px; }
@@ -281,7 +284,9 @@ label input { margin-top: 6px; color: var(--text); font-weight: 400; font-size: 
   padding: 8px; border-radius: 10px;
 }
 .person:hover { background: var(--sidebar-hover); }
-.person .pname { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.person { min-width: 0; }
+.person .pname { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person .acts { flex: none; }
 .person .acts { display: flex; gap: 6px; }
 .sidebar .btn.ghost { border-color: var(--sidebar-active); color: var(--sidebar-text); }
 .sidebar .btn.ghost:hover { background: var(--sidebar-hover); }
@@ -309,6 +314,7 @@ label input { margin-top: 6px; color: var(--text); font-weight: 400; font-size: 
 .chat-header .icon-btn:hover { background: var(--surface-2); }
 
 .messages {
+  overflow-x: hidden;
   flex: 1; overflow-y: auto;
   padding: 18px 18px 8px;
   background: var(--surface);
@@ -329,6 +335,7 @@ label input { margin-top: 6px; color: var(--text); font-weight: 400; font-size: 
 .bubble-row { display: flex; align-items: center; gap: 6px; max-width: min(75%, 640px); }
 .msg.mine .bubble-row { flex-direction: row-reverse; }
 .bubble {
+  max-width: 100%;
   padding: 8px 12px 6px;
   border-radius: 16px;
   background: var(--bubble-other);
@@ -378,6 +385,7 @@ label input { margin-top: 6px; color: var(--text); font-weight: 400; font-size: 
   background: var(--bg); color: var(--text);
   box-shadow: var(--shadow);
 }
+.dialog, .auth-card, .sheet-preview + * { overflow-wrap: anywhere; } /* long names/links wrap instead of widening */
 .dialog::backdrop { background: rgba(6, 14, 34, 0.55); }
 .dialog h3 { margin-bottom: 16px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
@@ -511,7 +519,7 @@ label input { margin-top: 6px; color: var(--text); font-weight: 400; font-size: 
 /* ===================== Mobile ===================== */
 .mobile-only { display: none; }
 @media (max-width: 760px) {
-  .app { grid-template-columns: 1fr; }
+  .app { grid-template-columns: minmax(0, 1fr); }
   .app .chat { display: none; }
   .app.chat-open .sidebar { display: none; }
   .app.chat-open .chat { display: flex; }
@@ -564,6 +572,22 @@ button.sender:hover { text-decoration: underline; color: var(--text); }
 #profile-groups:empty { display: none; }
 .profile-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .profile-actions:empty { display: none; }
+
+/* ===================== Group info ===================== */
+.chat-menu-btn { flex: none; color: var(--muted); }
+.chat-header .chat-menu-btn:hover { color: var(--text); }
+.group-info .gi-top { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 4px 0 14px; }
+.group-info label { margin-bottom: 10px; }
+.group-info label input, .group-info textarea { margin-top: 6px; color: var(--text); font-weight: 400; }
+.group-info textarea { resize: vertical; min-height: 64px; max-height: 200px; line-height: 1.4; font-size: 15px; }
+.gi-members-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.gi-members-head h4 { margin: 0; }
+#gi-members { max-height: 300px; overflow-y: auto; }
+#gi-members .person { padding: 6px 4px; }
+#gi-members .person:hover { background: var(--surface); }
+#gi-leave { margin-top: 10px; }
+.tag { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--primary-hover); color: #fff; align-self: center; white-space: nowrap; }
+.tag.muted-tag { background: var(--surface-2); color: var(--muted); }
 
 /* ===================== Touch screens (phones, tablets) ===================== */
 html { -webkit-tap-highlight-color: transparent; }
