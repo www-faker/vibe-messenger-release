@@ -1,7 +1,9 @@
 # 💬 Vibe Messenger
 
 <!-- LINK:START -->
-🔴 **Vibe Messenger is offline right now.** Check back later: the new link will appear here as soon as it's back.
+🟢 **Vibe Messenger is online:** **[knowledgestorm-appreciation-timer-every.trycloudflare.com](https://knowledgestorm-appreciation-timer-every.trycloudflare.com)**
+
+<sub>Updated automatically 2 Dec 2026, 18:20. The address changes every time the server restarts, so always come here for the latest one.</sub>
 <!-- LINK:END -->
 
 A real-time messenger: **Node.js + Express** server, plain **HTML, CSS and JavaScript** frontend.
