@@ -9,6 +9,7 @@
 //  5. writes the current address at the top of README.md on GitHub (and the repo's Website field)
 //  6. on Ctrl+C it marks the link as "offline" and stops everything
 import { spawn, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -27,6 +28,30 @@ let stopping = false;
 let tunnel = null;
 let server = null;
 let tunnelUrl = null;
+
+/* ------------------- programs installed on the PC itself ------------------- */
+// VS Code from Flatpak runs its terminal in a sandbox that can't see programs installed on the PC
+// (like /usr/bin/cloudflared or gh). There we start them on the PC through `flatpak-spawn --host`.
+const IN_FLATPAK = Boolean(process.env.FLATPAK_ID) || fs.existsSync('/.flatpak-info');
+function onPath(cmd) {
+  return (process.env.PATH || '').split(path.delimiter).some((dir) => {
+    try {
+      fs.accessSync(path.join(dir, cmd), fs.constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+function hostSpawn(cmd, args, options) {
+  if (!onPath(cmd) && IN_FLATPAK) return spawn('flatpak-spawn', ['--host', cmd, ...args], options);
+  return spawn(cmd, args, options);
+}
+function notInstalledHelp(cmd, pkg) {
+  if (IN_FLATPAK)
+    return `Couldn't start ${cmd} from VS Code's Flatpak sandbox. Run "npm run online" in your normal terminal (Konsole / GNOME Terminal) instead, or install it with: sudo pacman -S ${pkg}`;
+  return `${cmd} is not installed. Install it with: sudo pacman -S ${pkg}`;
+}
 
 /* ----------------------------- permanent link ----------------------------- */
 async function updateLink(url) {
@@ -69,7 +94,7 @@ const GITHUB_REPO = (() => {
 
 function gh(args, input) {
   return new Promise((resolve, reject) => {
-    const p = spawn('gh', args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    const p = hostSpawn('gh', args, { stdio: ['pipe', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
     p.stdout.on('data', (d) => (out += d));
@@ -109,7 +134,8 @@ async function updateGithubReadme(url) {
     if (!githubWarned) {
       githubWarned = true;
       warn(`Couldn't update the link on GitHub (${GITHUB_REPO}): ${err.message.split('\n')[0]}`);
-      if (/ENOENT/.test(err.message) || err.code === 'ENOENT') warn('Install the GitHub tool: sudo pacman -S github-cli, then: gh auth login');
+      if (err.code === 'ENOENT' || /ENOENT|No such file|not found/i.test(err.message)) warn(notInstalledHelp('gh', 'github-cli'));
+      else if (/auth|login|401/i.test(err.message)) warn('Log in to GitHub once with: gh auth login');
     }
     return false;
   }
@@ -134,7 +160,7 @@ async function waitForTunnelUrl(proc) {
 async function startTunnel() {
   while (!stopping) {
     say('Starting the Cloudflare tunnel…');
-    const proc = spawn('cloudflared', ['tunnel', '--no-autoupdate', '--metrics', METRICS, '--url', `http://localhost:${PORT}`], {
+    const proc = hostSpawn('cloudflared', ['tunnel', '--no-autoupdate', '--metrics', METRICS, '--url', `http://localhost:${PORT}`], {
       stdio: ['ignore', 'ignore', 'pipe'],
     });
     tunnel = proc;
@@ -142,7 +168,7 @@ async function startTunnel() {
     proc.stderr.on('data', (d) => (log = (log + d).slice(-4000)));
     proc.on('error', (err) => {
       if (err.code === 'ENOENT') {
-        warn('cloudflared is not installed. Install it with: sudo pacman -S cloudflared');
+        warn(notInstalledHelp('cloudflared', 'cloudflared'));
         process.exit(1);
       }
     });
@@ -218,6 +244,9 @@ async function shutdown(code = 0) {
     if (onGithub) say('README on GitHub now says "offline".');
   }
   tunnel?.kill();
+  // A tunnel started through flatpak-spawn runs on the PC itself: make sure it stops too.
+  if (IN_FLATPAK && !onPath('cloudflared'))
+    spawn('flatpak-spawn', ['--host', 'pkill', '-INT', '-f', `cloudflared tunnel --no-autoupdate --metrics ${METRICS}`], { stdio: 'ignore' }).on('error', () => {});
   server?.kill('SIGTERM');
   setTimeout(() => process.exit(code), 1500).unref();
 }
