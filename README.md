@@ -1,11 +1,5 @@
 # 💬 Vibe Messenger
 
-<!-- LINK:START -->
-🔴 **Vibe Messenger is offline right now.** Check back later: the new link will appear here as soon as it's back.
-
-<sub>Updated automatically 2 Dec 2026, 18:20.</sub>
-<!-- LINK:END -->
-
 A real-time messenger: **Node.js + Express** server, plain **HTML, CSS and JavaScript** frontend.
 Everything (accounts, messages, photos, videos, profile photos, notes) is saved on the disk of the computer running the server.
 
@@ -79,14 +73,15 @@ WantedBy=default.target
 ```
 Then run `systemctl --user enable --now vibe-messenger` and `loginctl enable-linger $USER`.
 
-### Current link in this README (automatic)
+### Current link on a public GitHub page (automatic)
 
-`npm run online` writes the current address at the top of this README on GitHub every time it starts
-(and "offline" when you stop it with Ctrl+C), and sets the repo's **Website** field to it.
-It edits only the lines between `<!-- LINK:START -->` and `<!-- LINK:END -->`, directly on GitHub.
-Needs the GitHub tool logged in once: `sudo pacman -S github-cli` and `gh auth login`.
-Because GitHub gets these small commits, run `git pull` before pushing your own changes.
-Turn it off with `GITHUB_LINK=off` in `.env`.
+This code repo is private. A separate **public** repo, [`vibe-messenger-link`](https://github.com/www-faker/vibe-messenger-link),
+holds only a README with the current address: share that page.
+
+`npm run online` writes the new address there every time it starts ("offline" when you stop it with Ctrl+C)
+and sets that repo's **Website** field. It edits only the lines between `<!-- LINK:START -->` and `<!-- LINK:END -->`.
+- Set the repo in `.env`: `GITHUB_REPO=www-faker/vibe-messenger-link` (turn it off with `GITHUB_LINK=off`)
+- Needs the GitHub tool logged in once: `sudo pacman -S github-cli` and `gh auth login`
 
 ### A link that never changes (recommended)
 
