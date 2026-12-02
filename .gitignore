@@ -1,0 +1,8 @@
+node_modules/
+# Everything the server saves (database, photos, videos, avatars, notes, secrets)
+data/
+.env
+# Old Cloudflare version's local state and secrets
+.wrangler/
+.dev.vars
+old-cloudflare-version/.dev.vars

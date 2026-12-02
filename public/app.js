@@ -1,0 +1,1748 @@
+// Vibe Messenger — frontend
+'use strict';
+
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') node.className = v;
+    else if (k === 'text') node.textContent = v;
+    else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+    else node.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) if (c != null) node.append(c);
+  return node;
+}
+
+// Phones/tablets: no mouse hover, so message options open from a tap instead.
+const touchUI = matchMedia('(hover: none) and (pointer: coarse)');
+const narrowScreen = matchMedia('(max-width: 760px)');
+
+function svgIcon(path, size = 20) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', size);
+  svg.setAttribute('height', size);
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS(ns, 'path');
+  p.setAttribute('d', path);
+  svg.append(p);
+  return svg;
+}
+const ICON_BOOKMARK = 'M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z';
+const ICON_GROUP = 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8';
+
+/* ===================== State ===================== */
+const LIMIT_IMAGE = 10 * 1024 * 1024;
+const LIMIT_VIDEO = 25 * 1024 * 1024;
+
+function freshState() {
+  return {
+    me: null,
+    chats: new Map(), // id -> chat
+    friends: { friends: [], incoming: [], outgoing: [] },
+    activeId: null, // open chat
+    messages: new Map(), // chatId -> [message]
+    hasMore: new Map(), // chatId -> bool
+    unread: new Map(), // chatId -> count
+    editingId: null,
+    attachments: [], // photos/videos waiting to be sent: { file, url, isImage }
+    uploading: false,
+    notes: [],
+    activeNoteId: null,
+    avatarVer: new Map(), // userId -> version (cache-buster)
+    ws: null,
+    wsRetry: 0,
+  };
+}
+const state = freshState();
+
+/* ===================== API ===================== */
+// The short-lived JWT access token lives in an HttpOnly cookie (JavaScript can't read it).
+// When it expires the server answers 401; we then swap the refresh token for a new one and retry.
+let refreshing = null;
+let lastRefresh = Date.now();
+function refreshTokens() {
+  if (!refreshing) {
+    refreshing = fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' })
+      .then((r) => {
+        if (r.ok) lastRefresh = Date.now();
+        return r.ok;
+      })
+      .catch(() => false)
+      .finally(() => setTimeout(() => (refreshing = null), 0));
+  }
+  return refreshing;
+}
+
+// Keep the session fresh so photos/videos (loaded by the browser directly) never hit an expired token.
+setInterval(() => state.me && refreshTokens(), 10 * 60 * 1000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.me && Date.now() - lastRefresh > 10 * 60 * 1000) refreshTokens();
+});
+
+async function api(path, { method = 'GET', body, raw, contentType } = {}, retried = false) {
+  const headers = {};
+  if (body) headers['Content-Type'] = 'application/json';
+  if (raw) headers['Content-Type'] = contentType;
+  const res = await fetch('/api' + path, {
+    method,
+    headers,
+    body: raw || (body ? JSON.stringify(body) : undefined),
+    credentials: 'same-origin',
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && !path.startsWith('/auth/')) {
+    if (!retried && (await refreshTokens())) return api(path, { method, body, raw, contentType }, true);
+    if (state.me) resetToAuth();
+  }
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+/* ===================== Utilities ===================== */
+let toastTimer;
+function toast(msg, isError = false) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.toggle('err', isError);
+  t.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), 3500);
+}
+
+function colorFor(name) {
+  let h = 0;
+  for (const ch of name || '?') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return `hsl(${h % 360}, 58%, 42%)`; // same colour as the server-made picture
+}
+const avatarUrl = (id) => `/api/avatars/${id}?v=${state.avatarVer.get(id) || 0}`;
+
+// user: {id, username}. Shows the profile photo (or generated initial) for real users.
+function avatar(user, cls = '') {
+  const name = user?.username || '?';
+  const node = el('div', { class: `avatar ${cls}`, text: name.slice(0, 1) });
+  node.style.background = colorFor(name);
+  if (user?.id) {
+    const img = el('img', { src: avatarUrl(user.id), alt: '', 'data-avatar-id': user.id });
+    // If the login token had just expired, renew it and try again before giving up.
+    img.addEventListener('error', async () => {
+      if (!img.dataset.retried && (await refreshTokens())) {
+        img.dataset.retried = '1';
+        img.src = `${avatarUrl(user.id)}&r=${Date.now()}`;
+      } else img.style.visibility = 'hidden'; // keep the element so live photo updates can still reach it
+    });
+    img.addEventListener('load', () => {
+      img.style.visibility = '';
+      delete img.dataset.retried;
+    });
+    node.append(img);
+  }
+  return node;
+}
+function iconAvatar(path, cls = '', extra = '') {
+  const node = el('div', { class: `avatar ${cls} ${extra}` });
+  node.append(svgIcon(path));
+  return node;
+}
+
+const fmtTime = (ts) => new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function fmtShort(ts) {
+  const d = new Date(ts);
+  const today = new Date();
+  if (d.toDateString() === today.toDateString()) return fmtTime(ts);
+  if ((today - d) / 86400000 < 6) return d.toLocaleDateString([], { weekday: 'short' });
+  return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+function fmtDay(ts) {
+  const d = new Date(ts);
+  const today = new Date();
+  const yesterday = new Date(Date.now() - 86400000);
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  if (d.toDateString() === yesterday.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString([], {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: d.getFullYear() === today.getFullYear() ? undefined : 'numeric',
+  });
+}
+function fmtSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function chatName(chat) {
+  if (chat.isSelf) return 'Private chat';
+  if (chat.isGroup) return chat.name;
+  return chat.members.find((m) => m.id !== state.me.id)?.username || 'Unknown user';
+}
+function chatAvatar(chat, cls = '') {
+  if (chat.isSelf) return iconAvatar(ICON_BOOKMARK, cls, 'self');
+  if (chat.isGroup) {
+    const node = iconAvatar(ICON_GROUP, cls);
+    node.style.background = colorFor(chat.name);
+    return node;
+  }
+  return avatar(chat.members.find((m) => m.id !== state.me.id), cls);
+}
+const chatActivity = (c) => c.lastMessage?.createdAt ?? c.createdAt;
+
+function messagePreview(m) {
+  if (m.deleted) return 'Message deleted';
+  if (m.media) {
+    const label = m.media.kind === 'video' ? '🎬 Video' : '📷 Photo';
+    return m.content ? `${label} · ${m.content}` : label;
+  }
+  return m.content;
+}
+
+/* ===================== "Are you sure?" dialog ===================== */
+// Every important action goes through here: "Are you sure? (Action name)".
+const confirmDialog = $('#confirm-dialog');
+let confirmHandler = null;
+
+function confirmAction({ action, detail = '', password = false, run }) {
+  $('#confirm-title').textContent = `Are you sure? (${action})`;
+  $('#confirm-detail').textContent = detail;
+  $('#confirm-ok').textContent = action;
+  $('#confirm-error').textContent = '';
+  $('#confirm-password').value = '';
+  $('#confirm-password-wrap').classList.toggle('hidden', !password);
+  confirmHandler = { run, password };
+  confirmDialog.showModal();
+  (password ? $('#confirm-password') : $('#confirm-cancel')).focus();
+}
+
+$('#confirm-cancel').addEventListener('click', () => confirmDialog.close());
+$('#confirm-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!confirmHandler) return;
+  const pw = $('#confirm-password').value;
+  if (confirmHandler.password && !pw) return ($('#confirm-error').textContent = 'Enter your password');
+  const okBtn = $('#confirm-ok');
+  okBtn.disabled = true;
+  try {
+    await confirmHandler.run(pw);
+    confirmDialog.close();
+  } catch (err) {
+    $('#confirm-error').textContent = err.message; // e.g. wrong password: keep the dialog open
+  } finally {
+    okBtn.disabled = false;
+  }
+});
+confirmDialog.addEventListener('close', () => (confirmHandler = null));
+
+/* ===================== Theme ===================== */
+// The theme buttons are handled by /theme.js (it also swaps the moon/sun icon).
+
+/* ===================== Auth ===================== */
+let authMode = 'login';
+const authForm = $('#auth-form');
+
+function setAuthMode(mode) {
+  authMode = mode;
+  const reg = mode === 'register';
+  $$('.auth-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+  $('.confirm-field').classList.toggle('hidden', !reg);
+  $('.email-field').classList.toggle('hidden', !reg);
+  $('#password-hint').classList.toggle('hidden', !reg);
+  $('#username-hint').classList.toggle('hidden', !reg);
+  updateAuthHints();
+  $('#forgot-link').classList.toggle('hidden', reg);
+  $('#username-label').textContent = reg ? 'Username' : 'Username or email';
+  authForm.username.maxLength = reg ? 20 : 254;
+  authForm.password.autocomplete = reg ? 'new-password' : 'current-password';
+  $('#auth-submit').textContent = reg ? 'Create account' : 'Log in';
+  $('#auth-error').textContent = '';
+}
+$$('.auth-tabs button').forEach((b) => b.addEventListener('click', () => setAuthMode(b.dataset.mode)));
+
+
+// Sign-up rules, explained in plain words (the server uses the same wording).
+const USERNAME_HINT = '3–20 characters. Only English letters (a–z), numbers (0–9) and _ . No spaces or symbols.';
+const PASSWORD_HINT = 'At least 8 characters, with a letter and a number. Spaces and symbols (! @ # $ …) are allowed.';
+function usernameProblem(name) {
+  if (!name) return 'Choose a username';
+  if (/\s/.test(name)) return "Usernames can't have spaces. Use _ instead, for example: john_smith";
+  const bad = [...new Set(name.match(/[^a-zA-Z0-9_]/gu) || [])];
+  if (bad.length)
+    return `Usernames can't contain ${bad.slice(0, 5).map((c) => `"${c}"`).join(' ')}. Use only English letters (a-z), numbers (0-9) and _`;
+  if (name.length < 3) return `Usernames need at least 3 characters (yours has ${name.length})`;
+  if (name.length > 20) return `Usernames can have at most 20 characters (yours has ${name.length})`;
+  return '';
+}
+function passwordProblem(pw) {
+  const missing = [];
+  if (pw.length < 8) missing.push('at least 8 characters');
+  if (!/[a-zA-Z]/.test(pw)) missing.push('a letter');
+  if (!/[0-9]/.test(pw)) missing.push('a number');
+  return missing.length ? `Your password still needs ${missing.join(', ')}. Spaces and symbols are allowed` : '';
+}
+function emailLooksWrong(email) {
+  if (!email) return 'Enter your email';
+  if (/\s/.test(email)) return "Emails can't contain spaces";
+  if (!/^[^@]+@[^@]+\.[a-z]{2,}$/i.test(email)) return 'Enter a full email address, like name@example.com';
+  return '';
+}
+
+// Live hints while signing up: they turn red and say what's wrong as you type.
+function updateAuthHints() {
+  const reg = authMode === 'register';
+  const name = authForm.username.value.trim();
+  const pw = authForm.password.value;
+  const nameProblem = reg && name ? usernameProblem(name) : '';
+  const pwProblem = reg && pw ? passwordProblem(pw) : '';
+  $('#username-hint').textContent = nameProblem || USERNAME_HINT;
+  $('#username-hint').classList.toggle('bad', !!nameProblem);
+  $('#username-hint').classList.toggle('good', reg && !!name && !nameProblem);
+  $('#password-hint').textContent = pwProblem || PASSWORD_HINT;
+  $('#password-hint').classList.toggle('bad', !!pwProblem);
+  $('#password-hint').classList.toggle('good', reg && !!pw && !pwProblem);
+}
+authForm.username.addEventListener('input', updateAuthHints);
+authForm.password.addEventListener('input', updateAuthHints);
+
+authForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const username = authForm.username.value.trim();
+  const email = authForm.email.value.trim();
+  const password = authForm.password.value;
+  const errEl = $('#auth-error');
+  errEl.textContent = '';
+  const reg = authMode === 'register';
+  if (!username || !password) return (errEl.textContent = reg ? 'Fill in every field' : 'Enter your username or email and password');
+  if (reg) {
+    const problem =
+      usernameProblem(username) ||
+      emailLooksWrong(email) ||
+      passwordProblem(password) ||
+      (password !== authForm.confirm.value ? "The two passwords don't match" : '');
+    if (problem) return (errEl.textContent = problem);
+  }
+
+  const btn = $('#auth-submit');
+  btn.disabled = true;
+  try {
+    const body = reg ? { username, email, password } : { identifier: username, password };
+    const { user } = await api('/auth/' + authMode, { method: 'POST', body });
+    authForm.reset();
+    await startApp(user);
+  } catch (err) {
+    errEl.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+function showAuth() {
+  $('#app-view').classList.add('hidden');
+  $('#auth-view').classList.remove('hidden');
+  document.title = 'Vibe Messenger';
+  setTimeout(() => authForm.username.focus(), 0);
+}
+
+function resetToAuth() {
+  const ws = state.ws;
+  state.ws = null;
+  ws?.close();
+  flushNote();
+  $$('dialog[open]').forEach((d) => d.close());
+  Object.assign(state, freshState());
+  clearAttachment();
+  showView('empty');
+  showAuth();
+}
+
+async function startApp(user) {
+  state.me = user;
+  lastRefresh = Date.now();
+  $('#auth-view').classList.add('hidden');
+  $('#app-view').classList.remove('hidden');
+  renderMe();
+  await Promise.all([loadChats(), loadFriends(), loadNotes()]);
+  if (![...state.chats.values()].some((c) => c.isSelf)) {
+    // Every user gets a private chat with themselves.
+    try {
+      const { chat } = await api('/chats/self', { method: 'POST' });
+      state.chats.set(chat.id, chat);
+      renderChatList();
+    } catch {
+      /* not critical */
+    }
+  }
+  connectWs();
+}
+
+function renderMe() {
+  $('#me-name').textContent = state.me.username;
+  $('#me-avatar-wrap').replaceChildren(avatar(state.me));
+}
+
+/* ===================== Sidebar tabs ===================== */
+function setTab(tab) {
+  $$('.side-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  for (const t of ['chats', 'friends', 'notes']) $(`#tab-${t}`).classList.toggle('hidden', tab !== t);
+}
+$$('.side-tabs button').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
+
+// Which panel is shown on the right: 'empty' | 'chat' | 'note'
+function showView(view) {
+  $('#empty-state').classList.toggle('hidden', view !== 'empty');
+  $('#chat-view').classList.toggle('hidden', view !== 'chat');
+  $('#note-view').classList.toggle('hidden', view !== 'note');
+  $('#app-view').classList.toggle('chat-open', view !== 'empty');
+  // On phones, opening a chat/note adds a history step so the Back button/gesture returns to the list.
+  if (view !== 'empty' && narrowScreen.matches && !history.state?.vmOpen) history.pushState({ vmOpen: true }, '');
+  else if (view === 'empty' && history.state?.vmOpen) history.back();
+}
+
+window.addEventListener('popstate', () => {
+  const openDialog = document.querySelector('dialog[open]');
+  if (openDialog) {
+    // Back closes the open menu/dialog first and keeps the chat open.
+    openDialog.close();
+    if (state.activeId || state.activeNoteId) history.pushState({ vmOpen: true }, '');
+    return;
+  }
+  if (state.activeNoteId) closeNote();
+  else if (state.activeId) closeChat();
+});
+
+/* ===================== Chats ===================== */
+async function loadChats() {
+  const { chats } = await api('/chats');
+  state.chats = new Map(chats.map((c) => [c.id, c]));
+  if (state.activeId && !state.chats.has(state.activeId)) closeChat();
+  renderChatList();
+  if (state.activeId) renderChatHeader();
+}
+
+function renderChatList() {
+  if (!state.me) return;
+  const list = $('#chat-list');
+  // The private chat is pinned at the top; the rest are sorted by latest activity.
+  const chats = [...state.chats.values()].sort((a, b) => b.isSelf - a.isSelf || chatActivity(b) - chatActivity(a));
+  if (!chats.length) {
+    list.replaceChildren(el('li', { class: 'empty', text: 'No chats yet. Add a friend, then message them or start a group!' }));
+  } else {
+    list.replaceChildren(
+      ...chats.map((chat) => {
+        const last = chat.lastMessage;
+        let preview = chat.isSelf ? 'Messages, photos and files just for you' : chat.isGroup ? `${chat.members.length} members` : 'Say hi 👋';
+        if (last) {
+          const who = last.senderId === state.me.id ? 'You' : last.sender;
+          preview = chat.isGroup || (last.senderId === state.me.id && !chat.isSelf) ? `${who}: ${messagePreview(last)}` : messagePreview(last);
+        }
+        const unread = state.unread.get(chat.id) || 0;
+        return el(
+          'li',
+          {
+            class: `chat-item${chat.id === state.activeId ? ' active' : ''}${unread ? ' unread' : ''}`,
+            onclick: () => openChat(chat.id),
+          },
+          chatAvatar(chat),
+          el(
+            'div',
+            { class: 'info' },
+            el('div', { class: 'top' },
+              el('span', { class: 'name', text: chatName(chat) }),
+              el('span', { class: 'time', text: last || !chat.isSelf ? fmtShort(chatActivity(chat)) : '' })),
+            el('div', { class: 'bottom' },
+              el('span', { class: 'preview', text: preview.replace(/\s+/g, ' ') }),
+              unread ? el('span', { class: 'badge', text: String(unread) }) : null),
+          ),
+        );
+      }),
+    );
+  }
+  updateTitle();
+}
+
+function updateTitle() {
+  const total = [...state.unread.values()].reduce((a, b) => a + b, 0);
+  document.title = total ? `(${total}) Vibe Messenger` : 'Vibe Messenger';
+}
+
+function renderChatHeader() {
+  const chat = state.chats.get(state.activeId);
+  if (!chat) return;
+  $('#chat-title').textContent = chatName(chat);
+  $('#chat-avatar-wrap').replaceChildren(chatAvatar(chat));
+  $('#chat-sub').textContent = chat.isSelf
+    ? 'Only you can see this chat'
+    : chat.isGroup
+      ? `${chat.members.length} members · ${chat.members.map((m) => (m.id === state.me.id ? 'you' : m.username)).join(', ')}`
+      : 'Direct message';
+  $('#add-member-btn').classList.toggle('hidden', !chat.isGroup);
+  $('#leave-btn').classList.toggle('hidden', !chat.isGroup);
+  // Direct chats: click the name or picture at the top to see their profile.
+  $('#chat-header-who').classList.toggle('clickable', !chat.isGroup);
+  $('#chat-header-who').title = chat.isGroup ? '' : chat.isSelf ? 'View your profile' : `View ${chatName(chat)}'s profile`;
+}
+
+function headerProfileTarget() {
+  const chat = state.chats.get(state.activeId);
+  if (!chat || chat.isGroup) return null;
+  return chat.isSelf ? state.me.id : chat.members.find((m) => m.id !== state.me.id)?.id;
+}
+
+async function openChat(id) {
+  if (!state.chats.has(id)) return;
+  flushNote();
+  state.activeNoteId = null;
+  renderNoteList();
+  if (state.activeId !== id) {
+    cancelEdit();
+    clearAttachment();
+  }
+  state.activeId = id;
+  state.unread.delete(id);
+  showView('chat');
+  renderChatHeader();
+  renderChatList();
+
+  if (state.messages.has(id)) {
+    renderMessages('bottom');
+  } else {
+    $('#message-list').replaceChildren(el('p', { class: 'muted center-note', text: 'Loading…' }));
+    $('#load-more').classList.add('hidden');
+    try {
+      await loadMessages(id);
+    } catch (err) {
+      toast(err.message, true);
+    }
+  }
+  if (matchMedia('(min-width: 761px)').matches) $('#composer-input').focus();
+}
+
+function closeChat() {
+  cancelEdit();
+  clearAttachment();
+  state.activeId = null;
+  showView('empty');
+  if (state.me) renderChatList();
+}
+
+$$('.back-btn').forEach((b) =>
+  b.addEventListener('click', () => {
+    if (state.activeNoteId) closeNote();
+    else closeChat();
+  }),
+);
+
+/* ===================== Messages ===================== */
+function mergeMessages(chatId, incoming) {
+  const map = new Map((state.messages.get(chatId) || []).map((m) => [m.id, m]));
+  for (const m of incoming) map.set(m.id, m);
+  state.messages.set(chatId, [...map.values()].sort((a, b) => a.id - b.id));
+}
+
+async function loadMessages(chatId, older = false) {
+  const existing = state.messages.get(chatId) || [];
+  const before = older && existing.length ? `?before=${existing[0].id}` : '';
+  const data = await api(`/chats/${chatId}/messages${before}`);
+  if (!older && !existing.length) state.messages.set(chatId, []);
+  mergeMessages(chatId, data.messages);
+  if (older || !state.hasMore.has(chatId) || !existing.length) state.hasMore.set(chatId, data.hasMore);
+  if (state.activeId === chatId) renderMessages(older ? 'older' : 'bottom');
+}
+
+$('#load-more').addEventListener('click', async (e) => {
+  e.target.disabled = true;
+  try {
+    await loadMessages(state.activeId, true);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    e.target.disabled = false;
+  }
+});
+
+// mode: 'bottom' (scroll to end), 'auto' (stick to bottom if near it), 'older' (keep position), 'keep'
+function renderMessages(mode = 'auto') {
+  const box = $('#messages');
+  const chat = state.chats.get(state.activeId);
+  if (!chat) return;
+  const msgs = state.messages.get(state.activeId) || [];
+  const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  const prevHeight = box.scrollHeight;
+  const prevTop = box.scrollTop;
+
+  const nodes = [];
+  let lastDay = null;
+  let lastSender = null;
+  let lastTime = 0;
+  for (const m of msgs) {
+    const day = new Date(m.createdAt).toDateString();
+    if (day !== lastDay) {
+      nodes.push(el('div', { class: 'day-sep' }, el('span', { text: fmtDay(m.createdAt) })));
+      lastDay = day;
+      lastSender = null;
+    }
+    const mine = m.senderId === state.me.id;
+    const first = m.senderId !== lastSender || m.createdAt - lastTime > 5 * 60 * 1000;
+    lastSender = m.senderId;
+    lastTime = m.createdAt;
+    nodes.push(renderMessage(m, mine, first, chat.isGroup));
+  }
+  if (!msgs.length) {
+    const hint = chat.isSelf
+      ? 'This is your private chat. Save messages, photos and videos here. Nobody else can see them. 🔒'
+      : 'No messages yet. Say hello! 👋';
+    nodes.push(el('p', { class: 'muted center-note spaced', text: hint }));
+  }
+  $('#message-list').replaceChildren(...nodes);
+  $('#load-more').classList.toggle('hidden', !state.hasMore.get(state.activeId));
+
+  if (mode === 'bottom' || (mode === 'auto' && nearBottom)) box.scrollTop = box.scrollHeight;
+  else if (mode === 'older') box.scrollTop = box.scrollHeight - prevHeight + prevTop;
+}
+
+function mediaElement(m) {
+  const { media } = m;
+  if (media.kind === 'video') {
+    const v = el('video', { class: 'media-video', src: media.url, controls: true, preload: 'metadata', playsinline: true });
+    retryOnAuthError(v);
+    return v;
+  }
+  const img = el('img', { class: 'media-img', src: media.url, alt: media.name || 'Photo', loading: 'lazy' });
+  img.addEventListener('load', () => {
+    // keep the view pinned to the bottom when images finish loading
+    const box = $('#messages');
+    if (box.scrollHeight - box.scrollTop - box.clientHeight < 400) box.scrollTop = box.scrollHeight;
+  });
+  img.addEventListener('click', () => openLightbox(media.url));
+  retryOnAuthError(img);
+  return img;
+}
+
+// If a photo/video fails because the session token expired, refresh it once and retry.
+function retryOnAuthError(node) {
+  node.addEventListener(
+    'error',
+    async () => {
+      if (await refreshTokens()) node.src = node.getAttribute('src') + '?r=' + Date.now();
+    },
+    { once: true },
+  );
+}
+
+function renderMessage(m, mine, first, isGroup) {
+  const meta = fmtTime(m.createdAt) + (m.editedAt && !m.deleted ? ' · edited' : '');
+  const bubble = el(
+    'div',
+    { class: `bubble${m.media ? ' has-media' : ''}`, title: new Date(m.createdAt).toLocaleString() },
+    m.media ? mediaElement(m) : null,
+    m.deleted
+      ? el('div', { class: 'text deleted', text: '🚫 This message was deleted' })
+      : m.content
+        ? el('div', { class: 'text', text: m.content })
+        : null,
+    el('div', { class: 'meta', text: meta }),
+  );
+  if (!m.deleted) {
+    // Right-click (desktop) or long-press (Android) opens the message menu; on phones a simple tap does too.
+    bubble.addEventListener('contextmenu', (e) => {
+      if (e.target.closest('img, video')) return;
+      e.preventDefault();
+      openMessageSheet(m, mine);
+    });
+    bubble.addEventListener('click', (e) => {
+      if (touchUI.matches && !e.target.closest('img, video, a')) openMessageSheet(m, mine);
+    });
+  }
+  const actions =
+    mine && !m.deleted
+      ? el(
+          'div',
+          { class: 'msg-actions' },
+          el('button', { title: m.media ? 'Edit caption' : 'Edit', 'aria-label': 'Edit message', text: '✎', onclick: () => startEdit(m) }),
+          el('button', { class: 'del', title: 'Delete', 'aria-label': 'Delete message', text: '🗑', onclick: () => removeMessage(m) }),
+        )
+      : null;
+  let side = null;
+  if (isGroup && !mine) {
+    if (first) {
+      side = avatar({ id: m.senderId, username: m.sender }, 'xs msg-avatar clickable');
+      side.title = `View ${m.sender}'s profile`;
+      side.addEventListener('click', () => openProfile(m.senderId));
+    } else side = el('div', { class: 'msg-avatar-spacer' });
+  }
+  return el(
+    'div',
+    { class: `msg${mine ? ' mine' : ''}${first ? ' first' : ''}${state.editingId === m.id ? ' editing' : ''}`, 'data-id': m.id },
+    first && isGroup && !mine
+      ? el('button', { type: 'button', class: 'sender', text: m.sender, title: `View ${m.sender}'s profile`, onclick: () => openProfile(m.senderId) })
+      : null,
+    el('div', { class: 'bubble-row' }, side, bubble, actions),
+  );
+}
+
+function openMessageSheet(m, mine) {
+  const sheet = $('#msg-sheet');
+  const items = [];
+  if (m.content) {
+    items.push(['📋 Copy text', async () => {
+      try {
+        await navigator.clipboard.writeText(m.content);
+        toast('Copied');
+      } catch {
+        toast("Couldn't copy the text", true);
+      }
+    }]);
+  }
+  if (mine) {
+    items.push([m.media ? '✎ Edit caption' : '✎ Edit', () => startEdit(m)]);
+    items.push(['🗑 Delete', () => removeMessage(m), 'danger']);
+  }
+  if (!items.length) return;
+  $('#sheet-preview').textContent = m.content || (m.media?.kind === 'video' ? '🎬 Video' : '📷 Photo');
+  $('#sheet-actions').replaceChildren(
+    ...items.map(([label, run, cls]) =>
+      el('button', { type: 'button', class: `sheet-btn${cls ? ' ' + cls : ''}`, text: label, onclick: () => { sheet.close(); run(); } }),
+    ),
+  );
+  sheet.showModal();
+}
+$('#sheet-cancel').addEventListener('click', () => $('#msg-sheet').close());
+$('#msg-sheet').addEventListener('click', (e) => {
+  if (e.target.id === 'msg-sheet') $('#msg-sheet').close(); // tap outside the menu
+});
+
+// Apply a new/edited/deleted message coming from the server.
+function applyMessage(msg, isNew = false) {
+  const chat = state.chats.get(msg.chatId);
+  if (!chat) {
+    loadChats().catch(() => {});
+    return;
+  }
+  if (state.messages.has(msg.chatId)) mergeMessages(msg.chatId, [msg]);
+  if (!chat.lastMessage || msg.id >= chat.lastMessage.id) chat.lastMessage = msg;
+
+  const viewing = state.activeId === msg.chatId && !document.hidden;
+  if (isNew && msg.senderId !== state.me.id && !viewing) {
+    state.unread.set(msg.chatId, (state.unread.get(msg.chatId) || 0) + 1);
+  }
+  if (state.activeId === msg.chatId) renderMessages(isNew && msg.senderId === state.me.id ? 'bottom' : 'auto');
+  if (state.editingId === msg.id && msg.deleted) cancelEdit();
+  renderChatList();
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.activeId && state.unread.has(state.activeId)) {
+    state.unread.delete(state.activeId);
+    renderChatList();
+  }
+});
+
+/* ---------- lightbox ---------- */
+function openLightbox(url) {
+  $('#lightbox-img').src = url;
+  $('#lightbox').showModal();
+}
+$('#lightbox').addEventListener('click', (e) => {
+  if (e.target.id !== 'lightbox-img') $('#lightbox').close();
+});
+
+/* ---------- composer: send, edit, attachments ---------- */
+const composer = $('#composer');
+const input = $('#composer-input');
+
+function autosize() {
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+}
+input.addEventListener('input', autosize);
+
+input.addEventListener('keydown', (e) => {
+  // On phones Enter makes a new line; the Send button sends.
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touchUI.matches) {
+    e.preventDefault();
+    composer.requestSubmit();
+  } else if (e.key === 'Escape') {
+    if (state.editingId) cancelEdit();
+    else if (state.attachments.length) clearAttachment();
+  } else if (e.key === 'ArrowUp' && !input.value && !state.editingId && !state.attachments.length) {
+    // Quick-edit your last message
+    const mine = (state.messages.get(state.activeId) || []).filter((m) => m.senderId === state.me.id && !m.deleted);
+    if (mine.length) {
+      e.preventDefault();
+      startEdit(mine[mine.length - 1]);
+    }
+  }
+});
+
+composer.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!state.activeId || state.uploading) return;
+  const text = input.value.trim();
+  const chatId = state.activeId;
+  const sendBtn = $('#send-btn');
+
+  if (state.attachments.length) return sendAttachments(chatId, text);
+  if (!text && !state.editingId) return;
+
+  sendBtn.disabled = true;
+  try {
+    if (state.editingId) {
+      const { message } = await api(`/messages/${state.editingId}`, { method: 'PATCH', body: { content: text } });
+      cancelEdit();
+      applyMessage(message);
+    } else {
+      input.value = '';
+      autosize();
+      try {
+        const { message } = await api(`/chats/${chatId}/messages`, { method: 'POST', body: { content: text } });
+        applyMessage(message, true);
+      } catch (err) {
+        if (!input.value) {
+          input.value = text;
+          autosize();
+        }
+        throw err;
+      }
+    }
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    sendBtn.disabled = false;
+    input.focus();
+  }
+});
+
+function startEdit(m) {
+  clearAttachment();
+  state.editingId = m.id;
+  input.value = m.content;
+  autosize();
+  $('#edit-banner').classList.remove('hidden');
+  $('#edit-banner span').textContent = m.media ? '✎ Editing caption' : '✎ Editing message';
+  $('#send-btn').textContent = 'Save';
+  $('#attach-btn').disabled = true;
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+  renderMessages('keep');
+}
+
+function cancelEdit() {
+  if (!state.editingId) return;
+  state.editingId = null;
+  input.value = '';
+  autosize();
+  $('#edit-banner').classList.add('hidden');
+  $('#send-btn').textContent = 'Send';
+  $('#attach-btn').disabled = false;
+  if (state.activeId) renderMessages('keep');
+}
+$('#cancel-edit').addEventListener('click', cancelEdit);
+
+function removeMessage(m) {
+  confirmAction({
+    action: 'Delete message',
+    detail: m.media ? 'The photo/video will be deleted for everyone in this chat.' : 'The message will be deleted for everyone in this chat.',
+    run: async () => {
+      const { message } = await api(`/messages/${m.id}`, { method: 'DELETE' });
+      applyMessage(message);
+    },
+  });
+}
+
+/* ---------- attachments: up to 10 photos/videos per send ---------- */
+const MAX_FILES = 10;
+$('#attach-btn').addEventListener('click', () => $('#file-input').click());
+$('#file-input').addEventListener('change', (e) => {
+  const files = [...e.target.files];
+  e.target.value = '';
+  addAttachments(files);
+});
+$('#attach-remove').addEventListener('click', clearAttachment);
+
+// Paste screenshots straight into the message box.
+input.addEventListener('paste', (e) => {
+  const files = [...(e.clipboardData?.files || [])].filter((f) => /^(image|video)\//.test(f.type));
+  if (files.length) {
+    e.preventDefault();
+    addAttachments(files);
+  }
+});
+
+// Drag & drop onto the chat.
+const chatView = $('#chat-view');
+let dragDepth = 0;
+chatView.addEventListener('dragenter', (e) => {
+  if (![...e.dataTransfer.types].includes('Files')) return;
+  dragDepth++;
+  $('#drop-overlay').classList.remove('hidden');
+});
+chatView.addEventListener('dragleave', () => {
+  if (--dragDepth <= 0) {
+    dragDepth = 0;
+    $('#drop-overlay').classList.add('hidden');
+  }
+});
+chatView.addEventListener('dragover', (e) => e.preventDefault());
+chatView.addEventListener('drop', (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  $('#drop-overlay').classList.add('hidden');
+  addAttachments([...e.dataTransfer.files]);
+});
+
+function addAttachments(files) {
+  if (state.uploading || !files.length) return;
+  cancelEdit();
+  for (const file of files) {
+    if (state.attachments.length >= MAX_FILES) {
+      toast(`You can send up to ${MAX_FILES} photos/videos at once`, true);
+      break;
+    }
+    const isImage = file.type.startsWith('image/');
+    const isVideo = file.type.startsWith('video/');
+    const name = file.name || (isImage ? 'Photo' : 'File');
+    if (!isImage && !isVideo) {
+      toast(`"${name}" isn't a photo or video`, true);
+      continue;
+    }
+    if (isVideo && file.size > LIMIT_VIDEO) {
+      toast(`Videos can be at most 25 MB ("${name}" is ${fmtSize(file.size)})`, true);
+      continue;
+    }
+    if (isImage && file.size > 40 * 1024 * 1024) {
+      toast(`"${name}" is too big`, true);
+      continue;
+    }
+    state.attachments.push({ file, url: URL.createObjectURL(file), isImage });
+  }
+  renderAttachments();
+  if (state.attachments.length && !touchUI.matches) input.focus();
+}
+
+function removeAttachment(item) {
+  if (state.uploading) return;
+  URL.revokeObjectURL(item.url);
+  state.attachments = state.attachments.filter((a) => a !== item);
+  renderAttachments();
+}
+
+function renderAttachments() {
+  const list = state.attachments;
+  $('#attach-preview').classList.toggle('hidden', !list.length);
+  input.placeholder = list.length ? 'Add a caption (optional)…' : 'Write a message…';
+  $('#attach-thumb').replaceChildren(
+    ...list.map((a) =>
+      el(
+        'div',
+        { class: 'attach-item' },
+        a.isImage ? el('img', { src: a.url, alt: '' }) : el('video', { src: a.url, muted: true, preload: 'metadata' }),
+        a.isImage ? null : el('span', { class: 'attach-play', text: '▶' }),
+        el('button', {
+          type: 'button', class: 'attach-x', title: 'Remove', 'aria-label': 'Remove', text: '×',
+          disabled: state.uploading, onclick: () => removeAttachment(a),
+        }),
+      ),
+    ),
+  );
+  if (!list.length) return;
+  const photos = list.filter((a) => a.isImage).length;
+  const videos = list.length - photos;
+  const parts = [];
+  if (photos) parts.push(`${photos} photo${photos > 1 ? 's' : ''}`);
+  if (videos) parts.push(`${videos} video${videos > 1 ? 's' : ''}`);
+  $('#attach-name').textContent = parts.join(' + ');
+  const total = list.reduce((n, a) => n + a.file.size, 0);
+  $('#attach-size').textContent = `${fmtSize(total)}${list.length < MAX_FILES ? ' · 📎 to add more' : ''}`;
+}
+
+function clearAttachment() {
+  if (state.uploading) return;
+  for (const a of state.attachments) URL.revokeObjectURL(a.url);
+  state.attachments = [];
+  $('#upload-progress').classList.add('hidden');
+  renderAttachments();
+}
+
+// Big photos are shrunk to max 2560 px before upload (saves storage and data).
+async function prepareImage(file) {
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type)) return file; // GIFs etc. stay untouched
+  let bmp;
+  try {
+    bmp = await createImageBitmap(file);
+  } catch {
+    return file;
+  }
+  const scale = Math.min(1, 2560 / Math.max(bmp.width, bmp.height));
+  if (scale === 1 && file.size <= 3 * 1024 * 1024) {
+    bmp.close();
+    return file;
+  }
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * scale);
+  c.height = Math.round(bmp.height * scale);
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, c.width, c.height);
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close();
+  const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+  if (!blob || blob.size >= file.size) return file;
+  return new File([blob], (file.name || 'photo').replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' });
+}
+
+function xhrUpload(url, formData, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    xhr.withCredentials = true;
+    xhr.responseType = 'json';
+    xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    xhr.onload = () => resolve({ status: xhr.status, data: xhr.response || {} });
+    xhr.onerror = () => reject(new Error('Upload failed. Check your connection.'));
+    xhr.send(formData);
+  });
+}
+
+// Upload one file as one message. Returns the message, or null if the login ended.
+async function uploadOne(chatId, file, caption, onProgress) {
+  if (file.type.startsWith('image/')) file = await prepareImage(file);
+  if (file.type.startsWith('image/') && file.size > LIMIT_IMAGE) throw new Error('Photos can be at most 10 MB');
+  const form = () => {
+    const f = new FormData();
+    f.append('file', file, file.name || 'upload');
+    f.append('caption', caption);
+    return f;
+  };
+  const url = `/api/chats/${chatId}/media`;
+  let res = await xhrUpload(url, form(), onProgress);
+  if (res.status === 401 && (await refreshTokens())) res = await xhrUpload(url, form(), onProgress);
+  if (res.status === 401) {
+    resetToAuth();
+    return null;
+  }
+  if (res.status >= 400) throw new Error(res.data?.error || `Upload failed (${res.status})`);
+  return res.data.message;
+}
+
+// Sends each photo/video as its own message, in order. The caption goes with the first one.
+async function sendAttachments(chatId, caption) {
+  const items = [...state.attachments];
+  state.uploading = true;
+  const sendBtn = $('#send-btn');
+  sendBtn.disabled = true;
+  $('#attach-remove').disabled = true;
+  $('#attach-btn').disabled = true;
+  renderAttachments(); // greys out the × buttons
+  $('#upload-progress').classList.remove('hidden');
+  const bar = $('#upload-bar');
+  bar.style.width = '0%';
+  let sent = 0;
+  try {
+    for (const [i, a] of items.entries()) {
+      $('#attach-size').textContent = items.length > 1 ? `Sending ${i + 1} of ${items.length}…` : 'Sending…';
+      const message = await uploadOne(chatId, a.file, sent === 0 ? caption : '', (p) => {
+        bar.style.width = `${Math.round(((i + p) / items.length) * 100)}%`;
+      });
+      if (!message) return;
+      sent++;
+      URL.revokeObjectURL(a.url);
+      state.attachments = state.attachments.filter((x) => x !== a);
+      if (sent === 1) {
+        input.value = '';
+        autosize();
+      }
+      applyMessage(message, true);
+    }
+  } catch (err) {
+    toast(sent ? `${err.message} (${sent} of ${items.length} sent, the rest are still here)` : err.message, true);
+  } finally {
+    state.uploading = false;
+    sendBtn.disabled = false;
+    $('#attach-remove').disabled = false;
+    $('#attach-btn').disabled = !!state.editingId;
+    $('#upload-progress').classList.add('hidden');
+    renderAttachments();
+  }
+}
+
+/* ===================== Friends ===================== */
+async function loadFriends() {
+  state.friends = await api('/friends');
+  renderFriends();
+}
+
+function personRow(user, ...buttons) {
+  const who = el(
+    'button',
+    { type: 'button', class: 'person-who', title: `View ${user.username}'s profile`, onclick: () => openProfile(user.id) },
+    avatar(user, 'sm'),
+    el('span', { class: 'pname', text: user.username }),
+  );
+  return el('li', { class: 'person' }, who, el('div', { class: 'acts' }, buttons));
+}
+
+function smallBtn(label, onclick, extra = '') {
+  return el('button', { class: `btn ghost small ${extra}`, text: label, onclick });
+}
+
+async function friendAction(fn) {
+  try {
+    await fn();
+    await loadFriends();
+  } catch (err) {
+    toast(err.message, true);
+    throw err;
+  }
+}
+
+function renderFriends() {
+  const { friends, incoming, outgoing } = state.friends;
+  const emptyLi = (text) => el('li', { class: 'empty', text });
+
+  $('#incoming-list').replaceChildren(
+    ...(incoming.length
+      ? incoming.map((u) =>
+          personRow(
+            u,
+            el('button', { class: 'btn primary small', text: 'Accept', onclick: () => friendAction(() => api(`/friends/${u.id}/accept`, { method: 'POST' })).catch(() => {}) }),
+            smallBtn('Decline', () => friendAction(() => api(`/friends/${u.id}`, { method: 'DELETE' })).catch(() => {})),
+          ),
+        )
+      : [emptyLi('No pending requests')]),
+  );
+
+  $('#outgoing-list').replaceChildren(
+    ...(outgoing.length
+      ? outgoing.map((u) => personRow(u, smallBtn('Cancel', () => friendAction(() => api(`/friends/${u.id}`, { method: 'DELETE' })).catch(() => {}))))
+      : [emptyLi('No sent requests')]),
+  );
+
+  $('#friend-list').replaceChildren(
+    ...(friends.length
+      ? friends.map((u) =>
+          personRow(
+            u,
+            el('button', { class: 'btn primary small', text: 'Message', onclick: () => startDirect(u.id) }),
+            smallBtn(
+              'Remove',
+              () =>
+                confirmAction({
+                  action: 'Remove friend',
+                  detail: `${u.username} will be removed from your friends. You won't be able to message each other until you're friends again.`,
+                  run: () => friendAction(() => api(`/friends/${u.id}`, { method: 'DELETE' })),
+                }),
+              'danger',
+            ),
+          ),
+        )
+      : [emptyLi('No friends yet. Add someone by their username above.')]),
+  );
+
+  const badge = $('#req-badge');
+  badge.textContent = String(incoming.length);
+  badge.classList.toggle('hidden', !incoming.length);
+}
+
+$('#add-friend-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const msg = $('#friend-msg');
+  const username = form.username.value.trim();
+  if (!username) return;
+  msg.classList.remove('err');
+  try {
+    const res = await api('/friends/request', { method: 'POST', body: { username } });
+    msg.textContent = res.status === 'accepted' ? `You and ${res.user.username} are now friends! 🎉` : `Friend request sent to ${res.user.username}`;
+    form.reset();
+    await loadFriends();
+  } catch (err) {
+    msg.textContent = err.message;
+    msg.classList.add('err');
+  }
+});
+
+async function startDirect(userId) {
+  try {
+    const { chat } = await api('/chats/direct', { method: 'POST', body: { userId } });
+    state.chats.set(chat.id, chat);
+    setTab('chats');
+    openChat(chat.id);
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+/* ===================== Group dialogs ===================== */
+const groupDialog = $('#group-dialog');
+const memberDialog = $('#member-dialog');
+$$('[data-close]').forEach((b) => b.addEventListener('click', () => b.closest('dialog').close()));
+
+$('#new-group-btn').addEventListener('click', () => {
+  const form = $('#group-form');
+  form.reset();
+  $('#group-error').textContent = '';
+  const { friends } = state.friends;
+  $('#group-friends').replaceChildren(
+    ...(friends.length
+      ? friends.map((u) => el('label', {}, el('input', { type: 'checkbox', value: u.id }), avatar(u, 'sm'), u.username))
+      : [el('div', { class: 'empty', text: 'Add some friends first to create a group.' })]),
+  );
+  groupDialog.showModal();
+  form.name.focus();
+});
+
+$('#group-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const name = form.name.value.trim();
+  const memberIds = $$('#group-friends input:checked').map((i) => Number(i.value));
+  const err = $('#group-error');
+  if (!name) return (err.textContent = 'Give your group a name');
+  if (!memberIds.length) return (err.textContent = 'Pick at least one friend');
+  try {
+    const { chat } = await api('/chats/group', { method: 'POST', body: { name, memberIds } });
+    state.chats.set(chat.id, chat);
+    groupDialog.close();
+    setTab('chats');
+    openChat(chat.id);
+  } catch (ex) {
+    err.textContent = ex.message;
+  }
+});
+
+$('#add-member-btn').addEventListener('click', () => {
+  const chat = state.chats.get(state.activeId);
+  if (!chat) return;
+  const inChat = new Set(chat.members.map((m) => m.id));
+  const candidates = state.friends.friends.filter((f) => !inChat.has(f.id));
+  $('#member-error').textContent = '';
+  $('#member-candidates').replaceChildren(
+    ...(candidates.length
+      ? candidates.map((u) =>
+          el(
+            'li',
+            { class: 'person' },
+            avatar(u, 'sm'),
+            el('span', { class: 'pname', text: u.username }),
+            el('button', {
+              class: 'btn primary small',
+              text: 'Add',
+              onclick: async (ev) => {
+                ev.target.disabled = true;
+                try {
+                  const { chat: updated } = await api(`/chats/${chat.id}/members`, { method: 'POST', body: { userId: u.id } });
+                  state.chats.set(updated.id, updated);
+                  renderChatHeader();
+                  renderChatList();
+                  ev.target.closest('li').remove();
+                  toast(`${u.username} was added to the group`);
+                } catch (err) {
+                  $('#member-error').textContent = err.message;
+                  ev.target.disabled = false;
+                }
+              },
+            }),
+          ),
+        )
+      : [el('li', { class: 'empty', text: 'All your friends are already in this group.' })]),
+  );
+  memberDialog.showModal();
+});
+
+$('#leave-btn').addEventListener('click', () => {
+  const chat = state.chats.get(state.activeId);
+  if (!chat) return;
+  confirmAction({
+    action: 'Leave group',
+    detail: `You'll leave "${chat.name}" and stop getting its messages. A friend in the group can add you back.`,
+    run: async () => {
+      await api(`/chats/${chat.id}/leave`, { method: 'POST' });
+      removeChat(chat.id);
+    },
+  });
+});
+
+function removeChat(id) {
+  state.chats.delete(id);
+  state.messages.delete(id);
+  state.unread.delete(id);
+  if (state.activeId === id) closeChat();
+  renderChatList();
+}
+
+/* ===================== Private notes ===================== */
+let noteSaveTimer = null;
+let noteDirty = false;
+
+async function loadNotes() {
+  const { notes } = await api('/notes');
+  state.notes = notes;
+  renderNoteList();
+}
+
+function renderNoteList() {
+  const list = $('#note-list');
+  if (!state.notes.length) {
+    list.replaceChildren(el('li', { class: 'empty', text: 'No notes yet. Ideas, lists, reminders: write them down here.' }));
+    return;
+  }
+  list.replaceChildren(
+    ...state.notes.map((n) =>
+      el(
+        'li',
+        { class: `note-item${n.id === state.activeNoteId ? ' active' : ''}`, onclick: () => openNote(n.id) },
+        el('div', { class: 'name', text: n.title || 'Untitled note' }),
+        el('div', { class: 'preview', text: `${fmtShort(n.updatedAt)} · ${(n.body || 'Empty').replace(/\s+/g, ' ').slice(0, 80)}` }),
+      ),
+    ),
+  );
+}
+
+function openNote(id) {
+  const note = state.notes.find((n) => n.id === id);
+  if (!note) return;
+  flushNote();
+  cancelEdit();
+  clearAttachment();
+  state.activeId = null;
+  state.activeNoteId = id;
+  $('#note-title').value = note.title;
+  $('#note-body').value = note.body;
+  $('#note-status').textContent = `Saved ${fmtShort(note.updatedAt)}`;
+  showView('note');
+  renderNoteList();
+  renderChatList();
+  if (matchMedia('(min-width: 761px)').matches) (note.title ? $('#note-body') : $('#note-title')).focus();
+}
+
+function closeNote() {
+  flushNote();
+  state.activeNoteId = null;
+  showView('empty');
+  renderNoteList();
+}
+
+$('#new-note-btn').addEventListener('click', async () => {
+  try {
+    const { note } = await api('/notes', { method: 'POST', body: { title: '', body: '' } });
+    state.notes.unshift(note);
+    openNote(note.id);
+    $('#note-title').focus();
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+
+// Notes save automatically shortly after you stop typing.
+function scheduleNoteSave() {
+  noteDirty = true;
+  $('#note-status').textContent = 'Unsaved changes…';
+  clearTimeout(noteSaveTimer);
+  noteSaveTimer = setTimeout(saveNote, 800);
+}
+$('#note-title').addEventListener('input', scheduleNoteSave);
+$('#note-body').addEventListener('input', scheduleNoteSave);
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 's' && state.activeNoteId) {
+    e.preventDefault();
+    saveNote();
+  }
+});
+
+async function saveNote() {
+  clearTimeout(noteSaveTimer);
+  const id = state.activeNoteId;
+  if (!id || !noteDirty) return;
+  noteDirty = false;
+  const title = $('#note-title').value;
+  const body = $('#note-body').value;
+  $('#note-status').textContent = 'Saving…';
+  try {
+    const { note } = await api(`/notes/${id}`, { method: 'PUT', body: { title, body } });
+    const idx = state.notes.findIndex((n) => n.id === id);
+    if (idx >= 0) state.notes.splice(idx, 1);
+    state.notes.unshift(note);
+    if (state.activeNoteId === id) $('#note-status').textContent = 'Saved';
+    renderNoteList();
+  } catch (err) {
+    noteDirty = true;
+    if (state.activeNoteId === id) $('#note-status').textContent = 'Not saved!';
+    toast(err.message, true);
+  }
+}
+
+// Save right away (used when switching away from a note).
+function flushNote() {
+  if (noteDirty && state.activeNoteId) saveNote();
+}
+window.addEventListener('beforeunload', (e) => {
+  if (noteDirty) {
+    saveNote();
+    e.preventDefault();
+  }
+});
+
+$('#note-delete').addEventListener('click', () => {
+  const id = state.activeNoteId;
+  const note = state.notes.find((n) => n.id === id);
+  if (!note) return;
+  confirmAction({
+    action: 'Delete note',
+    detail: `"${note.title || 'Untitled note'}" will be deleted forever.`,
+    run: async () => {
+      clearTimeout(noteSaveTimer);
+      noteDirty = false;
+      await api(`/notes/${id}`, { method: 'DELETE' });
+      state.notes = state.notes.filter((n) => n.id !== id);
+      closeNote();
+    },
+  });
+});
+
+/* ===================== Settings ===================== */
+const settingsDialog = $('#settings-dialog');
+
+function renderSettingsProfile() {
+  $('#settings-avatar-wrap').replaceChildren(avatar(state.me, 'xl'));
+  $('#settings-username').textContent = state.me.username;
+  $('#settings-email').textContent = state.me.email || '';
+  $('#about-input').value = state.me.about || '';
+  updateAboutCounter();
+}
+
+/* ---------- About me ---------- */
+const MAX_ABOUT = 300;
+function updateAboutCounter() {
+  const text = $('#about-input').value;
+  const len = [...text].length;
+  $('#about-count').textContent = `${len} / ${MAX_ABOUT}`;
+  $('#about-count').classList.toggle('over', len > MAX_ABOUT);
+  $('#about-save').disabled = text.trim() === (state.me.about || '') || len > MAX_ABOUT;
+}
+$('#about-input').addEventListener('input', updateAboutCounter);
+$('#about-save').addEventListener('click', async () => {
+  const btn = $('#about-save');
+  btn.disabled = true;
+  try {
+    const { about } = await api('/me/about', { method: 'PUT', body: { about: $('#about-input').value } });
+    state.me.about = about;
+    $('#about-input').value = about;
+    toast('"About me" saved');
+  } catch (err) {
+    toast(err.message, true);
+  }
+  updateAboutCounter();
+});
+
+/* ---------- Profile card ---------- */
+let profileShownId = null;
+async function openProfile(userId) {
+  if (!userId) return;
+  const dialog = $('#profile-dialog');
+  profileShownId = userId;
+  let profile;
+  try {
+    ({ profile } = await api(`/users/${userId}/profile`));
+  } catch (err) {
+    toast(err.message, true);
+    return;
+  }
+  if (profileShownId !== userId) return; // another profile was opened meanwhile
+  $('#profile-avatar').replaceChildren(avatar(profile, 'xl'));
+  $('#profile-name').textContent = profile.username;
+  const since = new Date(profile.memberSince).toLocaleDateString(undefined, { year: 'numeric', month: 'long' });
+  $('#profile-tag').textContent = `${profile.isMe ? 'This is you · ' : profile.isFriend ? 'Friend · ' : ''}Member since ${since}`;
+  const aboutEl = $('#profile-about');
+  aboutEl.textContent = profile.about || (profile.isMe ? "You haven't written anything yet." : `${profile.username} hasn't written anything yet.`);
+  aboutEl.classList.toggle('empty', !profile.about);
+  $('#profile-groups').textContent = profile.sharedGroups.length
+    ? `Groups you're both in: ${profile.sharedGroups.join(', ')}`
+    : '';
+
+  const actions = [];
+  if (profile.isMe) {
+    actions.push(el('button', { type: 'button', class: 'btn primary', text: '✎ Edit my profile', onclick: () => {
+      dialog.close();
+      renderSettingsProfile();
+      settingsDialog.showModal();
+      $('#about-input').focus();
+    } }));
+  } else if (profile.isFriend) {
+    const inThisDm = (() => {
+      const chat = state.chats.get(state.activeId);
+      return chat && !chat.isGroup && !chat.isSelf && chat.members.some((m) => m.id === profile.id);
+    })();
+    if (!inThisDm)
+      actions.push(el('button', { type: 'button', class: 'btn primary', text: '💬 Message', onclick: () => {
+        dialog.close();
+        startDirect(profile.id);
+      } }));
+  } else {
+    const pending = state.friends?.outgoing?.some((u) => u.id === profile.id);
+    const incoming = state.friends?.incoming?.some((u) => u.id === profile.id);
+    actions.push(el('button', {
+      type: 'button', class: 'btn primary', disabled: pending,
+      text: pending ? 'Friend request sent' : incoming ? '✓ Accept friend request' : '＋ Add friend',
+      onclick: async (e) => {
+        e.currentTarget.disabled = true;
+        try {
+          const res = await api('/friends/request', { method: 'POST', body: { username: profile.username } });
+          toast(res.status === 'accepted' ? `You and ${profile.username} are now friends! 🎉` : `Friend request sent to ${profile.username}`);
+          await loadFriends();
+          openProfile(profile.id);
+        } catch (err) {
+          toast(err.message, true);
+          e.currentTarget.disabled = false;
+        }
+      },
+    }));
+  }
+  $('#profile-actions').replaceChildren(...actions);
+  if (!dialog.open) dialog.showModal();
+}
+$('#profile-dialog').addEventListener('close', () => (profileShownId = null));
+$('#profile-dialog').addEventListener('click', (e) => {
+  if (e.target.id === 'profile-dialog') $('#profile-dialog').close(); // click outside the card
+});
+$('#chat-header-who').addEventListener('click', () => openProfile(headerProfileTarget()));
+$('#me-who').addEventListener('click', () => openProfile(state.me.id));
+
+$('#settings-btn').addEventListener('click', async () => {
+  if (!state.me.email) {
+    try {
+      state.me = (await api('/me')).user;
+    } catch {
+      /* ignore */
+    }
+  }
+  renderSettingsProfile();
+  settingsDialog.showModal();
+});
+
+/* ---------- avatar: cropped to a square and scaled to 125x125 automatically ---------- */
+async function makeAvatar(file) {
+  let bmp;
+  try {
+    bmp = await createImageBitmap(file);
+  } catch {
+    throw new Error("Couldn't read that image. Try a JPG or PNG.");
+  }
+  const s = Math.min(bmp.width, bmp.height);
+  const sx = (bmp.width - s) / 2;
+  const sy = (bmp.height - s) / 2;
+  // Halve the size step by step for a sharper, smoother result.
+  let src = null;
+  let size = s;
+  while (size / 2 > 125) {
+    const c = document.createElement('canvas');
+    c.width = c.height = Math.round(size / 2);
+    const g = c.getContext('2d');
+    g.imageSmoothingQuality = 'high';
+    if (src) g.drawImage(src, 0, 0, c.width, c.height);
+    else g.drawImage(bmp, sx, sy, s, s, 0, 0, c.width, c.height);
+    src = c;
+    size = c.width;
+  }
+  const out = document.createElement('canvas');
+  out.width = out.height = 125;
+  const g = out.getContext('2d');
+  g.fillStyle = '#fff';
+  g.fillRect(0, 0, 125, 125);
+  g.imageSmoothingQuality = 'high';
+  if (src) g.drawImage(src, 0, 0, 125, 125);
+  else g.drawImage(bmp, sx, sy, s, s, 0, 0, 125, 125);
+  bmp.close();
+  return new Promise((res, rej) => out.toBlob((b) => (b ? res(b) : rej(new Error('Could not process image'))), 'image/jpeg', 0.9));
+}
+
+function bumpAvatar(userId, v) {
+  state.avatarVer.set(userId, v);
+  $$(`img[data-avatar-id="${userId}"]`).forEach((img) => (img.src = avatarUrl(userId)));
+}
+
+$('#change-avatar-btn').addEventListener('click', () => $('#avatar-input').click());
+$('#avatar-input').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const btn = $('#change-avatar-btn');
+  btn.disabled = true;
+  try {
+    const blob = await makeAvatar(file);
+    const { v } = await api('/me/avatar', { method: 'PUT', raw: blob, contentType: 'image/jpeg' });
+    bumpAvatar(state.me.id, v);
+    renderMe();
+    renderSettingsProfile();
+    toast('Profile photo updated');
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('#remove-avatar-btn').addEventListener('click', () =>
+  confirmAction({
+    action: 'Remove photo',
+    detail: 'Your profile photo will be replaced by your initial.',
+    run: async () => {
+      const { v } = await api('/me/avatar', { method: 'DELETE' });
+      bumpAvatar(state.me.id, v);
+      renderMe();
+      renderSettingsProfile();
+    },
+  }),
+);
+
+/* ---------- log out / delete account ---------- */
+$('#logout-btn').addEventListener('click', () =>
+  confirmAction({
+    action: 'Log out',
+    detail: "You'll need your username or email and password to log back in.",
+    run: async () => {
+      try {
+        await api('/auth/logout', { method: 'POST' });
+      } catch {
+        /* log out locally anyway */
+      }
+      resetToAuth();
+    },
+  }),
+);
+
+$('#delete-account-btn').addEventListener('click', () =>
+  confirmAction({
+    action: 'Delete account',
+    detail:
+      'This permanently deletes your account, your messages, photos, videos, notes, direct chats and friends. This cannot be undone.',
+    password: true,
+    run: async (password) => {
+      await api('/me/delete', { method: 'POST', body: { password } });
+      resetToAuth();
+      toast('Your account was deleted. Bye! 👋');
+    },
+  }),
+);
+
+/* ===================== Real-time (WebSocket) ===================== */
+function setConn(online) {
+  $('#conn-dot').classList.toggle('on', online);
+  $('#conn-text').textContent = online ? 'Online' : 'Reconnecting…';
+}
+
+function connectWs() {
+  if (!state.me) return;
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}/ws`);
+  state.ws = ws;
+
+  ws.addEventListener('open', () => {
+    const wasReconnect = state.wsRetry > 0;
+    state.wsRetry = 0;
+    setConn(true);
+    if (wasReconnect) resync();
+  });
+
+  ws.addEventListener('message', (e) => {
+    if (e.data === 'pong') return;
+    let ev;
+    try {
+      ev = JSON.parse(e.data);
+    } catch {
+      return;
+    }
+    handleEvent(ev);
+  });
+
+  ws.addEventListener('close', (e) => {
+    if (state.ws !== ws || !state.me) return;
+    if (e.code === 4001) {
+      resetToAuth(); // account deleted on another device
+      return;
+    }
+    setConn(false);
+    const delay = Math.min(30000, 1000 * 2 ** state.wsRetry++);
+    setTimeout(async () => {
+      if (state.ws !== ws || !state.me) return;
+      try {
+        await api('/me'); // refreshes the token, or logs out if the session is gone
+        connectWs();
+      } catch {
+        if (state.me) connectWs();
+      }
+    }, delay);
+  });
+}
+
+setInterval(() => {
+  if (state.ws?.readyState === WebSocket.OPEN) state.ws.send('ping');
+}, 25000);
+
+async function resync() {
+  try {
+    await Promise.all([loadChats(), loadFriends()]);
+    // Drop cached history for non-active chats; refresh the active one.
+    for (const id of [...state.messages.keys()]) if (id !== state.activeId) state.messages.delete(id);
+    if (state.activeId) await loadMessages(state.activeId);
+  } catch {
+    /* will retry on next reconnect */
+  }
+}
+
+function handleEvent(ev) {
+  switch (ev.type) {
+    case 'message:new':
+      applyMessage(ev.message, true);
+      break;
+    case 'message:edit':
+    case 'message:delete':
+      applyMessage(ev.message);
+      break;
+    case 'chat:upsert': {
+      const prev = state.chats.get(ev.chat.id);
+      // Keep our newer lastMessage if the event carries an older one.
+      if (prev?.lastMessage && (!ev.chat.lastMessage || prev.lastMessage.id > ev.chat.lastMessage.id))
+        ev.chat.lastMessage = prev.lastMessage;
+      state.chats.set(ev.chat.id, ev.chat);
+      renderChatList();
+      if (state.activeId === ev.chat.id) renderChatHeader();
+      break;
+    }
+    case 'chat:remove':
+      removeChat(ev.chatId);
+      break;
+    case 'friends:update':
+      loadFriends().catch(() => {});
+      break;
+    case 'avatar:update':
+      bumpAvatar(ev.userId, ev.v);
+      break;
+    case 'profile:update':
+      if (ev.userId === state.me.id) api('/me').then(({ user }) => (state.me.about = user.about)).catch(() => {});
+      if (profileShownId === ev.userId && $('#profile-dialog').open) openProfile(ev.userId);
+      break;
+  }
+}
+
+/* ===================== Boot ===================== */
+(async function boot() {
+  // Old-style reset link (#reset=...): send it to the reset page.
+  const m = location.hash.match(/^#reset=([\w.-]+)$/);
+  if (m) return location.replace(`/reset-password#token=${m[1]}`);
+  try {
+    const { user } = await api('/me');
+    await startApp(user);
+  } catch {
+    showAuth();
+  }
+})();

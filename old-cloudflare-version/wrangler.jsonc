@@ -1,0 +1,46 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vibe-messenger",
+  "main": "src/index.js",
+  "compatibility_date": "2025-11-01",
+
+  // Frontend (HTML/CSS/JS) served from ./public
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+
+  // Database that stores users, friends, chats and messages
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "vibe-messenger-db",
+      // Replace with the id printed by: npx wrangler d1 create vibe-messenger-db
+      "database_id": "00000000-0000-0000-0000-000000000000"
+    }
+  ],
+
+  // File storage for photos, videos and avatars.
+  // Locally these are saved on your PC in .wrangler/state. Online they live in Cloudflare KV.
+  "kv_namespaces": [
+    {
+      "binding": "FILES",
+      // Replace with the id printed by: npx wrangler kv namespace create FILES
+      "id": "00000000000000000000000000000000"
+    }
+  ],
+
+  // Email sender for password-reset emails (Resend). The API key is a secret:
+  //   npx wrangler secret put RESEND_API_KEY
+  "vars": {
+    "RESEND_FROM": "Vibe Messenger <onboarding@resend.dev>"
+  },
+
+  // Real-time hub (WebSockets) + private notes storage
+  "durable_objects": {
+    "bindings": [{ "name": "HUB", "class_name": "ChatHub" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ChatHub"] }],
+
+  "observability": { "enabled": true }
+}

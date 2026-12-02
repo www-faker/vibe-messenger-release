@@ -1,0 +1,8 @@
+// Permanent link Worker (see index.js). Deployed by: npm run setup-link
+{
+  "name": "vibe-messenger",
+  "main": "index.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "kv_namespaces": [{ "binding": "LINKS", "id": "SET_BY_SETUP" }]
+}

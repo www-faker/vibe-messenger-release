@@ -1,0 +1,144 @@
+# 💬 Vibe Messenger
+
+A real-time messenger: **Node.js + Express** server, plain **HTML, CSS and JavaScript** frontend.
+Everything (accounts, messages, photos, videos, profile photos, notes) is saved on the disk of the computer running the server.
+
+## Features
+- Sign up with **email + username + password**; log in with either email or username
+- Add friends by username, direct chats, group chats (create, add friends, leave)
+- Send, edit and delete messages. You can also press ↑ in an empty message box to edit your last message.
+- **Photos & videos**: 📎 button, paste or drag & drop (10 MB photos, 25 MB videos; big photos shrink automatically)
+- **Profile photos**: cropped and scaled to 125×125 px automatically, updated live for everyone
+- **Private chat**: a chat with only yourself, pinned at the top
+- **Private notes** (Notes tab), only visible to you, saved automatically
+- **Settings**: change photo, theme, change password (needs the old one), log out, delete account
+- **Forgot password**: reset link by email
+- Every important action asks "Are you sure? (action)" first
+- Real-time updates (WebSockets), unread counters, light (navy/white) and dark (dark blue/gray) theme, works on phones
+
+## Run it
+Needs Node.js 22.13 or newer.
+```bash
+npm install
+npm start          # or: npm run dev   (restarts automatically when you edit files)
+```
+Open http://localhost:8787. Settings are in `.env` (see `.env.example`).
+
+## Where the data lives
+Everything is in the **`data/`** folder next to `server.js`:
+
+| What | Where |
+|---|---|
+| Accounts, friends, chats, messages | `data/messenger.db` (SQLite) |
+| Photos & videos | `data/uploads/<chat id>/` |
+| Profile photos | `data/avatars/<user id>.jpg` |
+| Private notes | `data/notes/<user id>.json` |
+| "About me" text | `data/profiles/<user id>.json` |
+| Login-token secret (if not set in `.env`) | `data/jwt-secret.key` |
+
+**Back up = copy the `data/` folder** (ideally while the server is stopped). Nothing in `data/` is reachable from the internet except through the app's own checks: people can only open photos of chats they're in, notes only by their owner.
+
+## Put it online with Cloudflare Tunnel (free)
+The server runs on your PC; Cloudflare gives it a public HTTPS address, hides your home IP and blocks attacks. Your PC has to stay on for the app to be reachable.
+
+Install `cloudflared` (on Arch: `sudo pacman -S cloudflared`).
+
+**Quick test link** (random address, changes every time):
+```bash
+cloudflared tunnel --url http://localhost:8787
+```
+
+**Permanent address** (needs a domain added to your free Cloudflare account, about $10/year):
+```bash
+cloudflared tunnel login
+cloudflared tunnel create vibe
+cloudflared tunnel route dns vibe chat.yourdomain.com
+cloudflared tunnel run --url http://localhost:8787 vibe
+```
+Then set `PUBLIC_URL=https://chat.yourdomain.com` in `.env` and restart. Reset emails use this address.
+
+**Start automatically when the PC boots** (Linux, systemd). Create `~/.config/systemd/user/vibe-messenger.service`:
+```ini
+[Unit]
+Description=Vibe Messenger
+After=network-online.target
+
+[Service]
+WorkingDirectory=/path/to/Vibe coded messenger
+ExecStart=/usr/bin/npm start
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+Then run `systemctl --user enable --now vibe-messenger` and `loginctl enable-linger $USER`.
+
+### A link that never changes (recommended)
+
+A quick tunnel gets a new random `*.trycloudflare.com` address on every restart. To get one fixed link
+(free, on `*.workers.dev`) that always forwards to the current address:
+
+```bash
+npx wrangler login      # once: log in to Cloudflare in your browser
+npm run setup-link      # once: publishes the forwarding Worker and fills LINK_URL / LINK_SECRET / PUBLIC_URL in .env
+npm run online          # every time: starts the server + tunnel and points the link at the new address
+npm run online:dev      # same, but the server restarts by itself when you edit the code
+```
+
+- Share `LINK_URL`. Visitors are forwarded (path included, e.g. `/reset-password`) to the current tunnel.
+- When the server is off (Ctrl+C), the link shows an "offline" page that retries every 20 seconds.
+- If the tunnel drops, `npm run online` starts a new one and updates the link by itself.
+- Only your PC can change where the link points (it needs `LINK_SECRET` from `.env`).
+- The Worker lives in `redirect-worker/`.
+
+## Password-reset emails
+Any SMTP provider works; you only fill in `SMTP_*` in `.env` and restart. Without it, reset links are printed in the server terminal (fine for testing).
+
+**Gmail (recommended to start: free, no domain needed, ~500 emails/day)**
+1. Turn on 2-Step Verification on your Google account.
+2. Go to https://myaccount.google.com/apppasswords and create an app password (16 letters).
+3. In `.env`:
+   ```
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=465
+   SMTP_USER=you@gmail.com
+   SMTP_PASS=abcdabcdabcdabcd
+   MAIL_FROM=Vibe Messenger <you@gmail.com>
+   ```
+   Use a separate Gmail account for the app if you don't want your personal address on these emails.
+
+**Once you own a domain:** use **Brevo** (300 emails/day free) or **Resend** (3,000/month free). Emails then come from `noreply@yourdomain.com` and land in spam less often. Both give you SMTP settings for the same `.env` fields.
+
+When the server starts it says `Email: connected ✓` if the login works.
+
+## Security
+| Protection | How |
+|---|---|
+| Passwords | PBKDF2-SHA256 with 600,000 iterations and a random salt. Older hashes are upgraded automatically on login. 8+ chars with a letter and a number. |
+| Login | **JWT** access token (15 min) in an `HttpOnly` cookie + refresh token (30 days, rotated on every use, stored hashed). Reusing an old refresh token ends that session everywhere. |
+| Cookies | `HttpOnly`, `SameSite=Strict`, `Secure` + `__Host-`/`__Secure-` names over HTTPS |
+| CSRF | SameSite cookies + Origin / Sec-Fetch-Site checks + allowed body types only |
+| Brute force & spam | Rate limits on logins (per account & IP), sign-ups, reset emails, messages, uploads, friend requests |
+| XSS | Text always rendered as text; strict Content-Security-Policy (helmet) |
+| Uploads | File type checked from the real bytes (renamed scripts refused), size limits, random file names, served only to chat members with `nosniff` |
+| Password reset | Signed link, 30 minutes, works once; same answer whether or not the email exists; links always use `PUBLIC_URL` (can't be redirected); logs out other sessions |
+| Delete account | Needs your password; removes profile, messages, files, notes, friendships and sessions |
+| Network | Listens only on `127.0.0.1` by default; Cloudflare Tunnel adds HTTPS + DDoS protection |
+
+Messages are not end-to-end encrypted: whoever controls the server PC can read the database.
+
+## Project layout
+```
+server.js              Express app, security headers, startup
+src/config.js          settings & limits (.env)
+src/db.js              SQLite (data/messenger.db)
+src/security.js        passwords, JWT, cookies, rate limits, file checks
+src/realtime.js        WebSockets (live updates)
+src/mailer.js          reset emails (nodemailer / SMTP)
+src/files.js           photos, videos, avatars, notes on disk
+src/chat-data.js       shared chat/message helpers
+src/routes/*.js        API: auth, account, social (friends + chats), messages, notes
+public/                the website (index.html, style.css, app.js)
+scripts/migrate-from-wrangler.js   one-time import from the old Cloudflare version
+old-cloudflare-version/            the previous Cloudflare Workers backend (not used)
+```

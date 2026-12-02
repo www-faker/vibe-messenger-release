@@ -1,0 +1,25 @@
+{
+  "name": "vibe-messenger",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.js",
+    "dev": "node --watch --env-file-if-exists=.env server.js",
+    "migrate:wrangler": "node scripts/migrate-from-wrangler.js",
+    "online": "node --env-file-if-exists=.env scripts/online.js",
+    "online:dev": "node --env-file-if-exists=.env scripts/online.js --dev",
+    "setup-link": "node scripts/setup-link.js"
+  },
+  "dependencies": {
+    "express": "^5.3.0",
+    "helmet": "^8.3.0",
+    "multer": "^2.5.0",
+    "nodemailer": "^10.6.3",
+    "ws": "^8.23.1"
+  },
+  "description": "Real-time messenger: Node.js + Express server, plain HTML/CSS/JS frontend",
+  "engines": {
+    "node": ">=22.13"
+  }
+}
