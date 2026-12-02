@@ -6,8 +6,9 @@
 //  2. starts the server (PUBLIC_URL = your permanent link, so emailed links keep working after restarts)
 //  3. tells your permanent-link Worker (LINK_URL in .env) the new address
 //  4. if the tunnel drops, it starts a new one and updates the link again
-//  5. on Ctrl+C it marks the link as "offline" and stops everything
-import { spawn } from 'node:child_process';
+//  5. writes the current address at the top of README.md on GitHub (and the repo's Website field)
+//  6. on Ctrl+C it marks the link as "offline" and stops everything
+import { spawn, execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -50,6 +51,68 @@ async function updateLink(url) {
   }
   warn(`Couldn't reach your permanent link (${LINK_URL}). It may still point to an old address.`);
   return false;
+}
+
+/* ------------------------- GitHub README link ------------------------- */
+// Changes only the lines between <!-- LINK:START --> and <!-- LINK:END --> in README.md, directly on
+// GitHub (through the `gh` tool you logged in with). Your local code and unpushed work are not touched.
+const GITHUB_REPO = (() => {
+  if (process.env.GITHUB_LINK === 'off') return '';
+  if (process.env.GITHUB_REPO) return process.env.GITHUB_REPO.trim();
+  try {
+    const remote = execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    return remote.trim().match(/github\.com[/:]([\w.-]+\/[\w.-]+?)(?:\.git)?$/)?.[1] || '';
+  } catch {
+    return '';
+  }
+})();
+
+function gh(args, input) {
+  return new Promise((resolve, reject) => {
+    const p = spawn('gh', args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    let out = '';
+    let err = '';
+    p.stdout.on('data', (d) => (out += d));
+    p.stderr.on('data', (d) => (err += d));
+    p.on('error', reject);
+    p.on('close', (code) => (code === 0 ? resolve(out) : reject(new Error(err.trim() || `gh exited with ${code}`))));
+    p.stdin.end(input || '');
+  });
+}
+
+function linkBlock(url) {
+  const when = new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+  return url
+    ? `🟢 **Vibe Messenger is online:** **[${url.replace('https://', '')}](${url})**\n\n<sub>Updated automatically ${when}. The address changes every time the server restarts, so always come here for the latest one.</sub>`
+    : `🔴 **Vibe Messenger is offline right now.** Check back later: the new link will appear here as soon as it's back.\n\n<sub>Updated automatically ${when}.</sub>`;
+}
+
+let githubWarned = false;
+async function updateGithubReadme(url) {
+  if (!GITHUB_REPO) return false;
+  try {
+    const file = JSON.parse(await gh(['api', `repos/${GITHUB_REPO}/contents/README.md`]));
+    const text = Buffer.from(file.content, 'base64').toString('utf8');
+    const block = `<!-- LINK:START -->\n${linkBlock(url)}\n<!-- LINK:END -->`;
+    const updated = /<!-- LINK:START -->[\s\S]*?<!-- LINK:END -->/.test(text)
+      ? text.replace(/<!-- LINK:START -->[\s\S]*?<!-- LINK:END -->/, block)
+      : text.replace(/^(# .*\n)/, `$1\n${block}\n`);
+    await gh(['api', '-X', 'PUT', `repos/${GITHUB_REPO}/contents/README.md`, '--input', '-'], JSON.stringify({
+      message: url ? `🟢 Link: ${url}` : '🔴 Link: offline',
+      content: Buffer.from(updated).toString('base64'),
+      sha: file.sha,
+    }));
+    // The "Website" field in the repo's sidebar (no commit needed).
+    await gh(['api', '-X', 'PATCH', `repos/${GITHUB_REPO}`, '-f', `homepage=${url || ''}`]).catch(() => {});
+    return true;
+  } catch (err) {
+    if (!githubWarned) {
+      githubWarned = true;
+      warn(`Couldn't update the link on GitHub (${GITHUB_REPO}): ${err.message.split('\n')[0]}`);
+      if (/ENOENT/.test(err.message) || err.code === 'ENOENT') warn('Install the GitHub tool: sudo pacman -S github-cli, then: gh auth login');
+    }
+    return false;
+  }
 }
 
 /* --------------------------------- tunnel --------------------------------- */
@@ -96,14 +159,15 @@ async function startTunnel() {
     // The server learns its public address at start. With a permanent link that never changes;
     // without one, the server (re)starts with the new tunnel address so emailed links are right.
     if (!server || (!LINK_URL && server.publicUrl !== url)) await restartServer(url);
-    const linked = await updateLink(url);
+    const [linked, onGithub] = await Promise.all([updateLink(url), updateGithubReadme(url)]);
     printAddresses(linked);
+    if (onGithub) say(`Link updated in the README on GitHub: https://github.com/${GITHUB_REPO}`);
 
     // Wait until the tunnel stops; if it wasn't us, start a new one.
     await new Promise((r) => proc.once('exit', r));
     if (stopping) return;
     warn('The tunnel stopped. Starting a new one in 3 seconds…');
-    if (LINK_URL) await updateLink(null);
+    await Promise.all([LINK_URL ? updateLink(null) : null, updateGithubReadme(null)]);
     await sleep(3000);
   }
 }
@@ -147,9 +211,11 @@ async function shutdown(code = 0) {
   if (stopping) return;
   stopping = true;
   say('Stopping…');
-  if (LINK_URL && tunnelUrl) {
-    await updateLink(null); // the permanent link now shows "offline" instead of a dead page
-    say('Permanent link set to "offline".');
+  if (tunnelUrl) {
+    // The permanent link / README now say "offline" instead of pointing at a dead address.
+    const [linked, onGithub] = await Promise.all([LINK_URL ? updateLink(null) : false, updateGithubReadme(null)]);
+    if (linked) say('Permanent link set to "offline".');
+    if (onGithub) say('README on GitHub now says "offline".');
   }
   tunnel?.kill();
   server?.kill('SIGTERM');

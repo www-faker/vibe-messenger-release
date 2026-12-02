@@ -1,5 +1,9 @@
 # 💬 Vibe Messenger
 
+<!-- LINK:START -->
+🔴 **Vibe Messenger is offline right now.** Check back later: the new link will appear here as soon as it's back.
+<!-- LINK:END -->
+
 A real-time messenger: **Node.js + Express** server, plain **HTML, CSS and JavaScript** frontend.
 Everything (accounts, messages, photos, videos, profile photos, notes) is saved on the disk of the computer running the server.
 
@@ -72,6 +76,15 @@ Restart=on-failure
 WantedBy=default.target
 ```
 Then run `systemctl --user enable --now vibe-messenger` and `loginctl enable-linger $USER`.
+
+### Current link in this README (automatic)
+
+`npm run online` writes the current address at the top of this README on GitHub every time it starts
+(and "offline" when you stop it with Ctrl+C), and sets the repo's **Website** field to it.
+It edits only the lines between `<!-- LINK:START -->` and `<!-- LINK:END -->`, directly on GitHub.
+Needs the GitHub tool logged in once: `sudo pacman -S github-cli` and `gh auth login`.
+Because GitHub gets these small commits, run `git pull` before pushing your own changes.
+Turn it off with `GITHUB_LINK=off` in `.env`.
 
 ### A link that never changes (recommended)
 
