@@ -106,16 +106,16 @@ npm run online:dev      # same, but the server restarts by itself when you edit 
 - The Worker lives in `redirect-worker/`.
 
 ## Stage and release (Raspberry Pi)
-| | Repo | Runs on |
+| | Code | Runs on |
 |---|---|---|
-| **Stage** (testing) | `vibe-messenger-stage` (private, `origin`) | this PC: `npm run online:dev` (test link) or `npm run dev` (only this PC) |
-| **Release** | `vibe-messenger-release` (public, `release`) | the Raspberry Pi (`ssh vibepi`), online through Cloudflare |
+| **Stage** (testing) | this folder on the PC | this PC: `npm run online:dev` (test link) or `npm run dev` (only this PC) |
+| **Release** | `vibepi:vibe-messenger.git` (git repo on the Pi, remote `release`) | the Raspberry Pi, online through Cloudflare |
 
 Work and test on the PC, commit, then:
 ```bash
-npm run release        # pushes to stage + release, tags it, updates and restarts the Pi
+npm run release        # tags it, sends it to the Pi over SSH, updates and restarts it there
 ```
-On the Pi the messenger is the user service `vibe-messenger` (file: `deploy/vibe-messenger.service`, in `~/.config/systemd/user/`) (starts at boot, restarts if it crashes):
+On the Pi the messenger is the user service `vibe-messenger` (file: `deploy/vibe-messenger.service`, in `~/.config/systemd/user/`; starts at boot, restarts if it crashes):
 `ssh vibepi 'systemctl --user status vibe-messenger'` · logs: `ssh vibepi 'journalctl --user -u vibe-messenger -f'`.
 Both links are on `vibe-messenger-link`: the Pi writes the main one (with a deploy key that can only write to that repo), the PC writes the "test version" one (`LINK_BLOCK=STAGE` in its `.env`).
 Admin center of the Pi: `ssh -N -L 8789:localhost:8789 vibepi`, then open http://localhost:8789.

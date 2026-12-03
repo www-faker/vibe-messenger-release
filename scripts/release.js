@@ -1,7 +1,8 @@
 // npm run release → publishes the current code as the new released version and updates the Raspberry Pi.
 //   1. checks everything is committed
-//   2. pushes to the stage repo (origin) and the release repo (release), and tags it release-YYYY-MM-DD-HHMM
-//   3. connects to the Pi over SSH (host "vibepi" in ~/.ssh/config, or PI_HOST) and runs scripts/pi-update.sh
+//   2. tags it release-YYYY-MM-DD-HHMM and pushes it straight to the Pi over SSH (git remote "release" =
+//      vibepi:vibe-messenger.git, a bare repo on the Pi). Also pushes to "origin" if you have one (e.g. GitHub).
+//   3. runs scripts/pi-update.sh on the Pi (host "vibepi" in ~/.ssh/config, or PI_HOST): update + restart
 // npm run release -- --no-pi   only pushes, without touching the Pi.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -32,9 +33,12 @@ const d = new Date();
 const p2 = (n) => String(n).padStart(2, '0');
 const tag = `release-${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}`;
 
-say('Pushing to stage…');
-run('git', ['push', '-q', 'origin', 'main']);
-say('Publishing to the release repo…');
+const remotes = run('git', ['remote'], { capture: true }).split(/\s+/);
+if (remotes.includes('origin')) {
+  say('Pushing to origin…');
+  run('git', ['push', '-q', 'origin', 'main']);
+}
+say('Sending the release to the Pi…');
 run('git', ['tag', tag]);
 run('git', ['push', '-q', 'release', 'main']);
 run('git', ['push', '-q', 'release', tag]);
