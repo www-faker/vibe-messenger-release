@@ -106,10 +106,13 @@ npm run online:dev      # same, but the server restarts by itself when you edit 
 - The Worker lives in `redirect-worker/`.
 
 ## Stage and release (Raspberry Pi)
-| | Code | Runs on |
+| | GitHub repo (code + its link at the top) | Runs on |
 |---|---|---|
-| **Stage** (testing) | this folder on the PC | this PC: `npm run online:dev` (test link) or `npm run dev` (only this PC) |
-| **Release** | `vibepi:vibe-messenger.git` (git repo on the Pi, remote `release`) | the Raspberry Pi, online through Cloudflare |
+| **Stage** (testing) | [vibe-messenger-stage](https://github.com/www-faker/vibe-messenger-stage) (private) | this PC: `npm run online:dev` (test link) or `npm run dev` (only this PC) |
+| **Release** | [vibe-messenger-release](https://github.com/www-faker/vibe-messenger-release) (public) | the Raspberry Pi, online through Cloudflare |
+
+The code goes to the Pi over SSH (git remote `release` = `vibepi:vibe-messenger.git`). Each server puts its code
+and its current link on its GitHub repo by itself (one extra "link" commit on top, replaced on every update).
 
 Work and test on the PC, commit, then:
 ```bash

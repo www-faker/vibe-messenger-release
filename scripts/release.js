@@ -1,13 +1,15 @@
 // npm run release → publishes the current code as the new released version and updates the Raspberry Pi.
 //   1. checks everything is committed
 //   2. tags it release-YYYY-MM-DD-HHMM and pushes it straight to the Pi over SSH (git remote "release" =
-//      vibepi:vibe-messenger.git, a bare repo on the Pi). Also pushes to "origin" if you have one (e.g. GitHub).
+//      vibepi:vibe-messenger.git, a bare repo on the Pi). Also updates the stage repo on GitHub (CODE_REPO).
+//      The Pi then puts the released code + its link on the release repo by itself.
 //   3. runs scripts/pi-update.sh on the Pi (host "vibepi" in ~/.ssh/config, or PI_HOST): update + restart
 // npm run release -- --no-pi   only pushes, without touching the Pi.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { publishCode, getBlock, putBlock } from './code-repo-link.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PI_HOST = process.env.PI_HOST || 'vibepi';
@@ -33,10 +35,18 @@ const d = new Date();
 const p2 = (n) => String(n).padStart(2, '0');
 const tag = `release-${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}`;
 
-const remotes = run('git', ['remote'], { capture: true }).split(/\s+/);
-if (remotes.includes('origin')) {
-  say('Pushing to origin…');
-  run('git', ['push', '-q', 'origin', 'main']);
+// The stage repo (CODE_REPO in this PC's .env) gets the new code too, keeping its current test link.
+const STAGE_REPO = (process.env.CODE_REPO || '').trim();
+if (STAGE_REPO) {
+  say(`Updating ${STAGE_REPO}…`);
+  await publishCode({
+    root: ROOT, repo: STAGE_REPO, message: 'Code update (link kept)',
+    rewrite: (ours, onGithub) => {
+      const block = (process.env.LINK_BLOCK || 'STAGE').toUpperCase();
+      const current = getBlock(onGithub, block);
+      return current ? putBlock(ours, block, current) : ours;
+    },
+  }).catch((err) => console.log(`  (couldn't update ${STAGE_REPO}: ${err.message.split('\n')[0]})`));
 }
 say('Sending the release to the Pi…');
 run('git', ['tag', tag]);

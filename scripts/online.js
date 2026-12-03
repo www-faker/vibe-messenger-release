@@ -12,6 +12,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { publishCode } from './code-repo-link.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 8787;
@@ -168,7 +169,35 @@ function withLinkBlock(text, url) {
 }
 
 let githubWarned = false;
+// The code repo of this server (stage repo on the PC, release repo on the Pi) also shows its own link.
+// CODE_REPO=owner/name, CODE_REPO_KEY = deploy key with write access (Pi); the PC uses your git login.
+const CODE_REPO = (process.env.CODE_REPO || '').trim();
+const CODE_REPO_KEY = (process.env.CODE_REPO_KEY || '').trim().replace(/^~(?=\/)/, process.env.HOME || '~');
+let codeWarned = false;
+async function updateCodeRepo(url) {
+  if (!CODE_REPO || process.env.GITHUB_LINK === 'off') return false;
+  try {
+    await publishCode({
+      root: ROOT, repo: CODE_REPO, sshKey: CODE_REPO_KEY, message: commitMessage(url),
+      rewrite: (ours) => withLinkBlock(ours, url),
+    });
+    return true;
+  } catch (err) {
+    if (!codeWarned) {
+      codeWarned = true;
+      warn(`Couldn't update the link in ${CODE_REPO}: ${err.message.split('\n')[0]}`);
+    }
+    return false;
+  }
+}
+
 async function updateGithubReadme(url) {
+  const [onLinkRepo, onCodeRepo] = await Promise.all([updateLinkRepo(url), updateCodeRepo(url)]);
+  if (onCodeRepo) say(`Link updated in https://github.com/${CODE_REPO}`);
+  return onLinkRepo;
+}
+
+async function updateLinkRepo(url) {
   if (!GITHUB_REPO) return false;
   try {
     if (DEPLOY_KEY) {
