@@ -45,6 +45,16 @@ ssh vibepi 'systemctl --user start vibe-messenger'     Start it again
 ssh vibepi passwd                                      Change the Pi password
 
 
+WHERE THINGS ARE ON THE PI
+--------------------------
+Server (code):                 /home/maks/vibe-messenger/
+Data (users, messages, photos): /home/maks/vibe-messenger/data/
+Settings + secrets:            /home/maks/vibe-messenger/.env
+Auto-start service:            /home/maks/.config/systemd/user/vibe-messenger.service
+Go there:  ssh vibepi   then   cd vibe-messenger
+Don't edit code on the Pi: the next "npm run release" replaces it (data/ and .env are never touched).
+
+
 LINKS (each shows its current link at the top)
 -----
 ⭐ PERMANENT LINK (share this one, it never changes):
