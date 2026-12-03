@@ -115,7 +115,7 @@ Work and test on the PC, commit, then:
 ```bash
 npm run release        # pushes to stage + release, tags it, updates and restarts the Pi
 ```
-On the Pi the messenger is the user service `vibe-messenger` (starts at boot, restarts if it crashes):
+On the Pi the messenger is the user service `vibe-messenger` (file: `deploy/vibe-messenger.service`, in `~/.config/systemd/user/`) (starts at boot, restarts if it crashes):
 `ssh vibepi 'systemctl --user status vibe-messenger'` · logs: `ssh vibepi 'journalctl --user -u vibe-messenger -f'`.
 The Pi updates the link on `vibe-messenger-link` with a deploy key that can only write to that repo.
 Admin center of the Pi: `ssh -N -L 8789:localhost:8789 vibepi`, then open http://localhost:8789.
