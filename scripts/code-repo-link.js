@@ -15,7 +15,7 @@ function makeGit(root, sshKey) {
     new Promise((resolve, reject) => {
       const p = spawn('git', args, {
         cwd: root,
-        stdio: ['pipe', 'pipe', 'pipe'],
+        stdio: [input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
         env: {
           ...process.env,
           GIT_TERMINAL_PROMPT: '0',
@@ -29,7 +29,10 @@ function makeGit(root, sshKey) {
       p.stderr.on('data', (d) => (err += d));
       p.on('error', reject);
       p.on('close', (code) => (code === 0 ? resolve(raw ? out : out.trim()) : reject(new Error(err.trim() || `git ${args[0]} exited with ${code}`))));
-      p.stdin.end(input ?? '');
+      if (input != null) {
+        p.stdin.on('error', () => {}); // git may exit before reading everything: its exit code tells us
+        p.stdin.end(input);
+      }
     });
 }
 
