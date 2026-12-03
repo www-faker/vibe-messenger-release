@@ -118,7 +118,7 @@ npm run release        # tags it, sends it to the Pi over SSH, updates and resta
 On the Pi the messenger is the user service `vibe-messenger` (file: `deploy/vibe-messenger.service`, in `~/.config/systemd/user/`; starts at boot, restarts if it crashes):
 `ssh vibepi 'systemctl --user status vibe-messenger'` · logs: `ssh vibepi 'journalctl --user -u vibe-messenger -f'`.
 Both links are on `vibe-messenger-link`: the Pi writes the main one (with a deploy key that can only write to that repo), the PC writes the "test version" one (`LINK_BLOCK=STAGE` in its `.env`).
-Admin center of the Pi: `ssh -N -L 8789:localhost:8789 vibepi`, then open http://localhost:8789.
+Admin center of the Pi: `npm run pi-admin`, then open http://localhost:8789.
 
 ## Admin center
 A separate page that only works **on the server PC**: http://localhost:8788 (it listens on `127.0.0.1` only and refuses anything coming through the tunnel).

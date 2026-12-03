@@ -11,7 +11,8 @@
     "online:dev": "node --env-file-if-exists=.env scripts/online.js --dev",
     "setup-link": "node scripts/setup-link.js",
     "admin-password": "node scripts/admin-password.js",
-    "release": "node scripts/release.js"
+    "release": "node scripts/release.js",
+    "pi-admin": "echo 'Pi admin center: open http://localhost:8789  (keep this running, Ctrl+C to close)' && ssh -N -o ExitOnForwardFailure=yes -L 8789:localhost:8789 vibepi"
   },
   "dependencies": {
     "express": "^5.3.0",
