@@ -192,6 +192,7 @@ async function updateCodeRepo(url) {
 }
 
 async function updateGithubReadme(url) {
+  if (url && LINK_URL) url = LINK_URL; // show the link that never changes (it forwards to the tunnel)
   const [onLinkRepo, onCodeRepo] = await Promise.all([updateLinkRepo(url), updateCodeRepo(url)]);
   if (onCodeRepo) say(`Link updated in https://github.com/${CODE_REPO}`);
   return onLinkRepo;

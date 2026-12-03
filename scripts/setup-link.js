@@ -10,7 +10,8 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const WORKER_DIR = path.join(ROOT, 'redirect-worker');
 const CONFIG = path.join(WORKER_DIR, 'wrangler.jsonc');
-const ENV_FILE = path.join(ROOT, '.env');
+// SETUP_LINK_ENV_FILE: write the settings to another file (e.g. to copy them to the Raspberry Pi).
+const ENV_FILE = process.env.SETUP_LINK_ENV_FILE ? path.resolve(process.env.SETUP_LINK_ENV_FILE) : path.join(ROOT, '.env');
 const KV_TITLE = 'vibe-messenger-links';
 
 const step = (msg) => console.log(`\n\x1b[36m▶ ${msg}\x1b[0m`);

@@ -4,5 +4,5 @@
   "main": "index.js",
   "compatibility_date": "2026-11-01",
   "workers_dev": true,
-  "kv_namespaces": [{ "binding": "LINKS", "id": "SET_BY_SETUP" }]
+  "kv_namespaces": [{ "binding": "LINKS", "id": "9f5e3facb701425fa73325d4bc3e60a0" }]
 }
