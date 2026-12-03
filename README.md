@@ -1,5 +1,11 @@
 # 💬 Vibe Messenger
 
+<!-- LINK:START -->
+<!-- LINK:END -->
+
+<!-- STAGE:START -->
+<!-- STAGE:END -->
+
 A real-time messenger: **Node.js + Express** server, plain **HTML, CSS and JavaScript** frontend.
 Everything (accounts, messages, photos, videos, profile photos, notes) is saved on the disk of the computer running the server.
 
@@ -83,7 +89,7 @@ This code repo is private. A separate **public** repo, [`vibe-messenger-link`](h
 holds only a README with the current address: share that page.
 
 `npm run online` writes the new address there every time it starts ("offline" when you stop it with Ctrl+C)
-and sets that repo's **Website** field. It edits only the lines between `<!-- LINK:START -->` and `<!-- LINK:END -->`.
+and sets that repo's **Website** field. It edits only the lines between the LINK:START and LINK:END markers (stage: STAGE:START/END).
 - Set the repo in `.env`: `GITHUB_REPO=www-faker/vibe-messenger-link` (turn it off with `GITHUB_LINK=off`)
 - Needs the GitHub tool logged in once: `sudo pacman -S github-cli` and `gh auth login`
 
