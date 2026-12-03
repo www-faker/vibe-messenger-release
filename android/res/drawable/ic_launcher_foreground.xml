@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The chat bubble from the website's icon, centred in the 108dp adaptive-icon area. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <group android:translateX="24" android:translateY="22" android:scaleX="0.6" android:scaleY="0.6">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M25,30h50a6,6 0,0 1,6 6v26a6,6 0,0 1,-6 6H45l-14,12v-12h-6a6,6 0,0 1,-6 -6V36a6,6 0,0 1,6 -6z" />
+  </group>
+</vector>

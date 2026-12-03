@@ -129,6 +129,12 @@ On the Pi the messenger is the user service `vibe-messenger` (file: `deploy/vibe
 Both links are on `vibe-messenger-link`: the Pi writes the main one (with a deploy key that can only write to that repo), the PC writes the "test version" one (`LINK_BLOCK=STAGE` in its `.env`).
 Admin center of the Pi: `npm run pi-admin`, then open http://localhost:8789.
 
+## Android app
+`npm run apk` builds `dist/VibeMessenger.apk` (no Android Studio needed: Android SDK in `~/.local/android-sdk`,
+JDK 21 in `~/.local/jdk-21`). The app opens the permanent link full screen, so it always reaches the current server;
+messenger pages stay in the app, other links open in the browser. Photo/video picker, back button, offline screen.
+Code: `android/`. Signing key: `~/.local/share/vibe-messenger/` (keep it: updates must be signed with the same key).
+
 ## Admin center
 A separate page that only works **on the server PC**: http://localhost:8788 (it listens on `127.0.0.1` only and refuses anything coming through the tunnel).
 

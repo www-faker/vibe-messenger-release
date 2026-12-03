@@ -9,3 +9,7 @@ old-cloudflare-version/.dev.vars
 
 # Local backups (contain user data)
 backups/
+
+# Android build output
+android/build/
+dist/

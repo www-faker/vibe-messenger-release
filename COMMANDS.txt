@@ -67,6 +67,15 @@ Both links on one page:     https://github.com/www-faker/vibe-messenger-link
 New links need 2-3 minutes after a restart before they open.
 
 
+ANDROID APP
+-----------
+npm run apk            Builds dist/VibeMessenger.apk (copy it to your phone and install).
+                       Only needed if the app itself changes; website changes show up in the app
+                       right after "npm run release".
+Signing key: ~/.local/share/vibe-messenger/  ← BACK THIS UP. Without it phones can't install updates
+                       of the app (they'd have to uninstall it first).
+
+
 RARELY NEEDED
 -------------
 npm run setup-link        Re-creates the permanent link Worker (already done; Cloudflare login needed).
