@@ -47,6 +47,10 @@ ssh vibepi passwd                                      Change the Pi password
 
 LINKS (each shows its current link at the top)
 -----
+⭐ PERMANENT LINK (share this one, it never changes):
+   https://vibe-messenger.vibechat-app.workers.dev
+   (forwards to the Pi's current address; shows an "offline" page when the Pi is off)
+
 Release (Pi, real users):   https://github.com/www-faker/vibe-messenger-release
 Stage (PC, testing):        https://github.com/www-faker/vibe-messenger-stage   (private)
 Both links on one page:     https://github.com/www-faker/vibe-messenger-link
@@ -55,7 +59,7 @@ New links need 2-3 minutes after a restart before they open.
 
 RARELY NEEDED
 -------------
-npm run setup-link        Link that never changes (needs a free Cloudflare account).
+npm run setup-link        Re-creates the permanent link Worker (already done; Cloudflare login needed).
 npm run migrate:wrangler  One-time import from the very old Cloudflare version (not needed anymore).
 
 
