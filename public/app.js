@@ -1590,6 +1590,10 @@ function renderSettingsProfile() {
   $('#about-input').value = state.me.about || '';
   updateAboutCounter();
   renderEmailSettings();
+  // "Remove photo" only makes sense when you uploaded one.
+  const removeBtn = $('#remove-avatar-btn');
+  removeBtn.disabled = !state.me.hasAvatar;
+  removeBtn.title = state.me.hasAvatar ? '' : "You haven't added a photo yet";
 }
 
 /* ---------- About me ---------- */
@@ -1754,6 +1758,7 @@ $('#avatar-input').addEventListener('change', async (e) => {
   try {
     const blob = await makeAvatar(file);
     const { v } = await api('/me/avatar', { method: 'PUT', raw: blob, contentType: 'image/jpeg' });
+    state.me.hasAvatar = true;
     bumpAvatar(state.me.id, v);
     renderMe();
     renderSettingsProfile();
@@ -1771,6 +1776,7 @@ $('#remove-avatar-btn').addEventListener('click', () =>
     detail: 'Your profile photo will be replaced by your initial.',
     run: async () => {
       const { v } = await api('/me/avatar', { method: 'DELETE' });
+      state.me.hasAvatar = false;
       bumpAvatar(state.me.id, v);
       renderMe();
       renderSettingsProfile();
@@ -1899,6 +1905,7 @@ function handleEvent(ev) {
       break;
     case 'avatar:update':
       bumpAvatar(ev.userId, ev.v);
+      if (ev.userId === state.me.id) refreshMe(); // changed on another device or by the admin
       break;
     case 'account:update':
       refreshMe();

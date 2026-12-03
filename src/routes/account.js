@@ -22,7 +22,10 @@ router.get('/me', async (req, res) => {
   if (!user) throw new HttpError(401, 'Not logged in');
   const st = getState(user.id);
   res.json({
-    user: { ...user, about: st.about, emailVerified: st.emailVerified, pendingEmail: st.pendingEmail, emailOptOut: st.emailOptOut },
+    user: {
+      ...user, about: st.about, emailVerified: st.emailVerified, pendingEmail: st.pendingEmail, emailOptOut: st.emailOptOut,
+      hasAvatar: fs.existsSync(avatarPath(user.id)), // a photo they uploaded (not the generated initial)
+    },
   });
 });
 
