@@ -135,6 +135,21 @@ JDK 21 in `~/.local/jdk-21`). The app opens the permanent link full screen, so i
 messenger pages stay in the app, other links open in the browser. Photo/video picker, back button, offline screen.
 Code: `android/`. Signing key: `~/.local/share/vibe-messenger/` (keep it: updates must be signed with the same key).
 
+## Notifications (Android app)
+
+The app shows a notification for every new message, even when it's closed (Firebase Cloud Messaging).
+One-time setup:
+
+1. https://console.firebase.google.com → **Add project** (Google Analytics not needed).
+2. In the project: **Add app → Android**, package name `app.vibechat.messenger`.
+   Download `google-services.json` and put it in `android/app/` (it is not committed).
+3. Project settings → **Service accounts** → **Generate new private key**. Copy that file to the Pi
+   (e.g. `~/firebase-service-account.json`, `chmod 600`) and add to the Pi's `.env`:
+   `FIREBASE_SERVICE_ACCOUNT=/home/maks/firebase-service-account.json`. Never commit it.
+4. `npm run apk` and `npm run release`, then install the new app on the phone.
+
+The server prints `App push: Firebase (<project>) ✓` at startup when it's set up.
+
 ## Admin center
 A separate page that only works **on the server PC**: http://localhost:8788 (it listens on `127.0.0.1` only and refuses anything coming through the tunnel).
 

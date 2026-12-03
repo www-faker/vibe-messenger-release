@@ -70,6 +70,8 @@ New links need 2-3 minutes after a restart before they open.
 ANDROID APP
 -----------
 npm run apk            Builds dist/VibeMessenger.apk. Then "npm run release" puts it online.
+Notifications:         needs android/app/google-services.json (PC) and FIREBASE_SERVICE_ACCOUNT in the Pi's .env
+                       (setup steps: README.md → "Notifications"). Gradle lives in ~/.local/gradle.
 Download link:         https://vibe-messenger.vibechat-app.workers.dev/download/VibeMessenger.apk
                        (also in the messenger: login screen + Settings → Android app)
                        Only needed if the app itself changes; website changes show up in the app

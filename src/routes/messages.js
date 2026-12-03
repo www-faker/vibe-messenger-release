@@ -12,6 +12,7 @@ import {
 } from '../chat-data.js';
 import { EXT, chatDir, mediaPath, removeQuietly } from '../files.js';
 import { notify } from '../realtime.js';
+import { pushNewMessage } from '../push.js';
 
 const router = express.Router();
 const json = express.json({ limit: '16kb' });
@@ -49,6 +50,7 @@ function insertMessage(me, chatId, content, members) {
   ).get(chatId, me.id, content, now());
   const message = shapeMessage({ ...row, sender: me.username });
   notify(members, { type: 'message:new', message });
+  pushNewMessage(message, members); // Android app notifications
   return message;
 }
 

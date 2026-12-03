@@ -401,6 +401,12 @@ async function startApp(user) {
     }
   }
   connectWs();
+  setUpAndroidPush();
+  const openId = Number(new URLSearchParams(location.search).get('chat'));
+  if (openId) {
+    history.replaceState(null, '', location.pathname); // opened from a notification
+    openChat(openId);
+  }
 }
 
 function renderMe() {
@@ -545,6 +551,7 @@ async function openChat(id) {
   }
   state.activeId = id;
   state.unread.delete(id);
+  androidApp?.clearChat?.(id); // remove this chat's notifications from the phone
   showView('chat');
   renderChatHeader();
   renderChatList();
@@ -1791,6 +1798,7 @@ $('#logout-btn').addEventListener('click', () =>
     detail: "You'll need your username or email and password to log back in.",
     run: async () => {
       try {
+        await forgetAndroidPush();
         await api('/auth/logout', { method: 'POST' });
       } catch {
         /* log out locally anyway */
@@ -2011,6 +2019,7 @@ $('#gate-email-form').addEventListener('submit', async (e) => {
 });
 $('#gate-logout').addEventListener('click', async () => {
   try {
+    await forgetAndroidPush();
     await api('/auth/logout', { method: 'POST' });
   } catch {
     /* log out locally anyway */
@@ -2089,6 +2098,34 @@ async function refreshMe() {
   } catch {
     /* ignore */
   }
+}
+
+/* ===================== Android app: notifications ===================== */
+// Inside the Android app, window.VibeAndroid is the app's bridge (push token, notification permission).
+const androidApp = window.VibeAndroid || null;
+let pushTokenSent = null;
+async function setUpAndroidPush() {
+  if (!androidApp || !state.me) return;
+  try {
+    if (!androidApp.notificationsAllowed()) androidApp.requestNotifications();
+    const token = androidApp.getPushToken();
+    if (token && token !== pushTokenSent) {
+      await api('/me/push', { method: 'POST', body: { token } });
+      pushTokenSent = token;
+    }
+  } catch {
+    /* tried again at the next start */
+  }
+}
+// The app tells the page when Firebase gives it a (new) token, and when a notification is tapped.
+window.addEventListener('vibe-push-token', () => setUpAndroidPush());
+window.vibeOpenChat = (id) => {
+  if (state.me && state.chats.has(Number(id))) openChat(Number(id));
+};
+async function forgetAndroidPush() {
+  const token = androidApp?.getPushToken?.();
+  if (token) await api('/me/push', { method: 'DELETE', body: { token } }).catch(() => {});
+  pushTokenSent = null;
 }
 
 /* ===================== Android app download ===================== */

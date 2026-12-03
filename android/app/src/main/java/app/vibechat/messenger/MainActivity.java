@@ -1,6 +1,15 @@
 package app.vibechat.messenger;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationManager;
+import android.content.pm.PackageManager;
+import android.provider.Settings;
+import android.webkit.JavascriptInterface;
+
+import com.google.firebase.messaging.FirebaseMessaging;
+
+import java.lang.ref.WeakReference;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Insets;
@@ -32,7 +41,11 @@ import java.util.List;
  * Pages of the messenger stay in the app; every other link opens in the phone's browser.
  */
 public class MainActivity extends Activity {
+    static final String EXTRA_CHAT = "chatId";
     private static final int PICK_FILES = 1;
+    private static final int ASK_NOTIFICATIONS = 2;
+    private static volatile boolean onScreen;
+    private static WeakReference<MainActivity> current = new WeakReference<>(null);
     private static final int NAVY = 0xFF13306E;
 
     private FrameLayout root;
@@ -55,8 +68,67 @@ public class MainActivity extends Activity {
         setUpWebView();
         setUpBackButton();
 
+        current = new WeakReference<>(this);
+        PushService.createChannel(this);
+        FirebaseMessaging.getInstance().getToken().addOnSuccessListener(token -> {
+            PushService.saveToken(this, token);
+            tokenChanged();
+        });
+
+        int chatId = getIntent().getIntExtra(EXTRA_CHAT, 0);
         if (savedInstanceState != null) web.restoreState(savedInstanceState);
-        else web.loadUrl(startUrl());
+        else web.loadUrl(chatId > 0 ? startUrl() + "/?chat=" + chatId : startUrl()); // opened from a notification
+    }
+
+    // Tapping a notification while the app is already running.
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        int chatId = intent.getIntExtra(EXTRA_CHAT, 0);
+        if (chatId > 0) web.evaluateJavascript("window.vibeOpenChat && window.vibeOpenChat(" + chatId + ")", null);
+    }
+
+    static boolean isOnScreen() {
+        return onScreen;
+    }
+
+    /** Firebase gave us a (new) token: the page sends it to the server. */
+    static void tokenChanged() {
+        MainActivity a = current.get();
+        if (a != null) a.runOnUiThread(() -> a.web.evaluateJavascript("window.dispatchEvent(new Event('vibe-push-token'))", null));
+    }
+
+    /** window.VibeAndroid in the page. Only messenger pages are ever loaded in this WebView. */
+    private class Bridge {
+        @JavascriptInterface
+        public String getPushToken() {
+            return PushService.savedToken(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public boolean notificationsAllowed() {
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                return false;
+            return getSystemService(NotificationManager.class).areNotificationsEnabled();
+        }
+
+        @JavascriptInterface
+        public void requestNotifications() {
+            if (Build.VERSION.SDK_INT >= 33)
+                runOnUiThread(() -> requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, ASK_NOTIFICATIONS));
+        }
+
+        @JavascriptInterface
+        public void openNotificationSettings() {
+            runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())));
+        }
+
+        @JavascriptInterface
+        public void clearChat(int chatId) {
+            PushService.clearChat(MainActivity.this, chatId);
+        }
     }
 
     private String startUrl() {
@@ -90,6 +162,7 @@ public class MainActivity extends Activity {
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(web, false);
         web.setBackgroundColor(NAVY);
+        web.addJavascriptInterface(new Bridge(), "VibeAndroid");
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -247,6 +320,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        onScreen = false;
         web.onPause();
         CookieManager.getInstance().flush(); // stay logged in after the app is closed
     }
@@ -254,6 +328,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        onScreen = true;
         web.onResume();
     }
 

@@ -86,6 +86,7 @@ export async function deleteMessage(messageId) {
 export function endSessions(id, code, reason) {
   q('DELETE FROM refresh_tokens WHERE user_id = ?').run(id);
   disconnectUser(id, code, reason);
+  updateState(id, { pushTokens: [] }).catch(() => {}); // logged-out phones stop getting notifications
 }
 
 export async function setPassword(id, password) {

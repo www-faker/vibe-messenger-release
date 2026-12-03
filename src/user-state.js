@@ -22,6 +22,7 @@ const DEFAULTS = {
   emailOptOut: false,
   feedbackSentAt: null,
   welcomeSentAt: null,
+  pushTokens: [], // Android app (Firebase) device tokens
 };
 const file = (id) => path.join(DIRS.profiles, `${Number(id)}.json`);
 const cache = new Map(); // id -> state (files only change through this module)

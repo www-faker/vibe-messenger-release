@@ -9,6 +9,7 @@ import { PORT, HOST, ROOT, DATA_DIR, PUBLIC_URL, MAIL_READY } from './src/config
 import { DB_FILE } from './src/db.js';
 import { HttpError, originAllowed, requireUser, requireActive } from './src/security.js';
 import { startAutoEmails } from './src/auto-emails.js';
+import { PUSH_READY, pushProject } from './src/push.js';
 import { startAdmin } from './src/admin/server.js';
 import { attachRealtime } from './src/realtime.js';
 import { verifyMailer, mailProvider } from './src/mailer.js';
@@ -106,6 +107,7 @@ server.listen(PORT, HOST, async () => {
   console.log(`   Database:       ${path.relative(ROOT, DB_FILE)}`);
   if (MAIL_READY) console.log(`   Email:          ${mailProvider}: ${(await verifyMailer()) ? 'connected ✓' : 'NOT working, see the message above'}`);
   else console.log('   Email:          not set up (reset and verification links are printed here instead)');
+  console.log(`   App push:       ${PUSH_READY ? `Firebase (${pushProject}) ✓` : 'off (set FIREBASE_SERVICE_ACCOUNT in .env)'}`);
   startAutoEmails();
   const admin = await startAdmin();
   if (admin) console.log(`   Admin center:   ${admin} (only on this PC)`);

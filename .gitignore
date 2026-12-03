@@ -13,3 +13,7 @@ backups/
 # Android build output
 android/build/
 dist/
+android/.gradle/
+android/app/build/
+android/local.properties
+android/app/google-services.json

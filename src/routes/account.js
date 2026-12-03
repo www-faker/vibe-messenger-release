@@ -11,6 +11,7 @@ import { memberIds, friendIdSet, loadChat, relatedUserIds, parseContent, areFrie
 import { avatarPath, removeQuietly, writeFileAtomic } from '../files.js';
 import { getState, updateState } from '../user-state.js';
 import { deleteAccount, requestEmailChange } from '../account-actions.js';
+import { validPushToken, addPushToken, removePushToken } from '../push.js';
 import { notify, disconnectUser } from '../realtime.js';
 
 const router = express.Router();
@@ -118,6 +119,19 @@ router.post('/me/email', json, async (req, res) => {
 
 router.delete('/me/email/pending', async (req, res) => {
   await updateState(req.user.id, { pendingEmail: null });
+  res.json({ ok: true });
+});
+
+// Android app: this phone's notification token (Firebase). Sent by the app after every start.
+router.post('/me/push', json, async (req, res) => {
+  const token = body(req).token;
+  if (!validPushToken(token)) throw new HttpError(400, 'Invalid push token');
+  await addPushToken(req.user.id, token);
+  res.json({ ok: true });
+});
+router.delete('/me/push', json, async (req, res) => {
+  const token = body(req).token;
+  if (validPushToken(token)) await removePushToken(req.user.id, token);
   res.json({ ok: true });
 });
 
