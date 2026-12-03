@@ -84,14 +84,16 @@ label.check { display: flex; gap: 8px; align-items: center; font-weight: 500; co
 /* ---------- tables ---------- */
 .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); }
 table { width: 100%; border-collapse: collapse; }
-th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; }
+th, td { padding: 10px 12px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: middle; white-space: nowrap; }
+/* Cells never squeeze into one letter per line: the table scrolls sideways instead. Long texts may wrap. */
+td.wrap { white-space: normal; min-width: 220px; overflow-wrap: anywhere; }
 th { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); background: var(--panel-2); white-space: nowrap; }
 tr:last-child td { border-bottom: none; }
 tr.click { cursor: pointer; }
 tr.click:hover td { background: var(--panel-2); }
 td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .who { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.who b { overflow-wrap: anywhere; }
+.who b { white-space: nowrap; }
 .avatar { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 700; flex: none; overflow: hidden; }
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
 .avatar.big { width: 72px; height: 72px; font-size: 28px; }
@@ -146,12 +148,17 @@ code { background: var(--panel-2); border-radius: 6px; padding: 1px 6px; font-si
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--navy); color: #fff; padding: 10px 18px; border-radius: 12px; box-shadow: var(--shadow); z-index: 100; max-width: 90vw; }
 .toast.err { background: var(--danger); }
 
-@media (max-width: 800px) {
-  .layout { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 1100px) {
+  .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
   .nav { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; }
   .nav-brand { padding: 0 8px 0 0; }
   .nav nav { flex-direction: row; flex-wrap: wrap; }
   .nav nav a { padding: 7px 10px; }
   .nav-foot { margin: 0 0 0 auto; flex-direction: row; align-items: center; padding: 0; }
   .main { padding: 16px; }
+}
+@media (max-width: 600px) {
+  #admin-name { display: none; }
+  .nav-brand small { display: none; }
+  .nav nav a { padding: 6px 8px; font-size: 14px; }
 }

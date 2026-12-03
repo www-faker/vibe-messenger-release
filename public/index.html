@@ -44,6 +44,7 @@
           <button id="auth-submit" class="btn primary block" type="submit">Log in</button>
         </form>
         <a id="forgot-link" class="text-link" href="/reset-password">Forgot your password?</a>
+        <a class="text-link get-app-link hidden" href="/download/VibeMessenger.apk" download>📱 Get the Android app</a>
       </div>
 
       <button type="button" class="text-link theme-link" data-theme-toggle>Switch theme</button>
@@ -69,7 +70,7 @@
         <form id="gate-email-form" class="hidden" novalidate>
           <label>New email <input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
           <label>Your password <input name="password" type="password" autocomplete="current-password" maxlength="128" required /></label>
-          <button class="btn primary block" type="submit">Send link to the new email</button>
+          <button id="gate-email-submit" class="btn primary block" type="submit" disabled>Send link to the new email</button>
         </form>
       </div>
       <div id="gate-banned" class="hidden">
@@ -273,6 +274,12 @@
       <button type="button" class="btn ghost" data-theme-toggle>Switch light / dark theme</button>
     </section>
 
+    <section class="settings-section get-app-section hidden">
+      <h4>📱 Android app</h4>
+      <p class="muted small-text">Use Vibe Messenger as an app on your Android phone (Android 8 or newer). Open the downloaded file and allow "install unknown apps" once.</p>
+      <a class="btn primary small" href="/download/VibeMessenger.apk" download>Download the app</a>
+    </section>
+
     <section class="settings-section">
       <h4>Email</h4>
       <p class="muted small-text">Your email: <b id="settings-email-2"></b> (only you can see it)</p>
@@ -284,7 +291,7 @@
         <label>New email <input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
         <label>Current password <input name="password" type="password" autocomplete="current-password" maxlength="128" required /></label>
         <p class="muted small-text">We send a link to the new email. Your email only changes after you open it.</p>
-        <button type="submit" class="btn primary small">Change email</button>
+        <button id="email-submit" type="submit" class="btn primary small" disabled>Change email</button>
       </form>
       <label class="check-row"><input id="email-optout" type="checkbox" /> Don't send me "how do you like the app?" emails</label>
     </section>

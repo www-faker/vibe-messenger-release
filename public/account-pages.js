@@ -83,6 +83,7 @@ async function verifyPage() {
       if (r.kind === 'change') done('✅', 'Email changed', `Your email is now ${r.email}.`, 'We told your old email address about the change.');
       else done('✅', 'Email confirmed', `Thanks, ${r.username}! You can use Vibe Messenger now.`);
       show('#verify-open');
+      show('#back-link', false); // the big button already goes back
     } catch (err) {
       done('⚠️', "That didn't work", err.message, 'You can ask for a new link in the app (log in and press "Send the email again").');
     }
@@ -147,7 +148,7 @@ function resetPage() {
         form.reset();
         show('#newpass-form', false);
         show('#newpass-done');
-        labelBackLink(true); // a successful reset logs you in
+        show('#back-link', false); // the big button already goes back
         $('#page-subtitle').textContent = 'All set!';
       } catch (err) {
         errEl.textContent = err.message;
@@ -167,6 +168,7 @@ async function changePage() {
   if (!me || me.blocked) {
     $('#page-subtitle').textContent = me ? 'Confirm your email in the app first' : 'Not logged in';
     show('#need-login');
+    show('#back-link', false); // the "Log in" button already goes there
     return;
   }
   $('#page-subtitle').textContent = `Logged in as ${me.username}`;
@@ -199,6 +201,7 @@ async function changePage() {
             form.reset();
             show('#change-form', false);
             show('#change-done');
+            show('#back-link', false); // the big "Back to chats" button is enough
           } catch (err) {
             errEl.textContent = err.status === 401 ? 'Your login expired. Please log in again.' : err.message;
           }

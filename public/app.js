@@ -2012,17 +2012,32 @@ $('#gate-logout').addEventListener('click', async () => {
 });
 
 /* ---------- Settings: email ---------- */
+// The "Change email" buttons only work once a different, real-looking email and the password are typed in.
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+function emailFormReady(form) {
+  const email = form.email.value.trim().toLowerCase();
+  return EMAIL_SHAPE.test(email) && email !== (state.me?.email || '').toLowerCase() &&
+    email !== (state.me?.pendingEmail || '').toLowerCase() && form.password.value.length > 0;
+}
+for (const [formSel, btnSel] of [['#email-form', '#email-submit'], ['#gate-email-form', '#gate-email-submit']]) {
+  const form = $(formSel);
+  const update = () => ($(btnSel).disabled = !emailFormReady(form));
+  form.addEventListener('input', update);
+  form.addEventListener('reset', () => setTimeout(update, 0));
+}
 function renderEmailSettings() {
   $('#settings-email-2').textContent = state.me.email || '';
   const pending = state.me.pendingEmail;
   $('#email-pending').classList.toggle('hidden', !pending);
   $('#email-pending-text').textContent = pending ? `Waiting for you to open the link sent to ${pending}` : '';
   $('#email-optout').checked = !!state.me.emailOptOut;
+  $('#email-submit').disabled = !emailFormReady($('#email-form'));
 }
 $('#email-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target;
   const btn = f.querySelector('button[type=submit]');
+  if (!emailFormReady(f)) return;
   btn.disabled = true;
   try {
     const r = await api('/me/email', { method: 'POST', body: { email: f.email.value.trim(), password: f.password.value } });
@@ -2033,7 +2048,7 @@ $('#email-form').addEventListener('submit', async (e) => {
   } catch (err) {
     toast(err.message, true);
   } finally {
-    btn.disabled = false;
+    btn.disabled = !emailFormReady(f);
   }
 });
 $('#email-pending-cancel').addEventListener('click', async () => {
@@ -2068,6 +2083,18 @@ async function refreshMe() {
     /* ignore */
   }
 }
+
+/* ===================== Android app download ===================== */
+// Shown when the server has the app, except inside the app itself and on iPhones/iPads.
+(function offerAndroidApp() {
+  const ua = navigator.userAgent;
+  if (/VibeMessengerAndroid/.test(ua) || /iPhone|iPad|iPod/.test(ua)) return;
+  fetch('/download/VibeMessenger.apk', { method: 'HEAD', cache: 'no-store' })
+    .then((r) => {
+      if (r.ok) $$('.get-app-link, .get-app-section').forEach((n) => n.classList.remove('hidden'));
+    })
+    .catch(() => {});
+})();
 
 /* ===================== Boot ===================== */
 (async function boot() {

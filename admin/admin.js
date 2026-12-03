@@ -551,7 +551,7 @@ function emailLogTable(log, withUser = true) {
     el('tbody', {}, ...log.map((e) => el('tr', {},
       el('td', { text: fmtDate(e.at) }),
       withUser ? el('td', {}, el('a', { href: `#/users/${e.userId}`, text: e.username }), el('div', { class: 'muted', text: e.email })) : null,
-      el('td', { text: e.subject }),
+      el('td', { class: 'wrap', text: e.subject }),
       el('td', { text: e.kind }),
       el('td', {}, e.ok ? badge('Sent', 'ok') : badge(e.error || 'Failed', 'bad')))))));
 }

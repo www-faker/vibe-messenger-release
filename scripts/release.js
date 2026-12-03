@@ -54,6 +54,16 @@ run('git', ['push', '-q', 'release', 'main']);
 run('git', ['push', '-q', 'release', tag]);
 say(`Released as ${tag}`);
 
+// The Android app (dist/VibeMessenger.apk, from `npm run apk`) is offered for download by the Pi's server.
+const APK = path.join(ROOT, 'dist', 'VibeMessenger.apk');
+if (!process.argv.includes('--no-pi') && fs.existsSync(APK)) {
+  say('Copying the Android app to the Pi…');
+  const [c, a] = IN_FLATPAK ? ['flatpak-spawn', ['--host', 'ssh']] : ['ssh', []];
+  execFileSync(c, [...a, PI_HOST, `mkdir -p ~/${PI_DIR}/dist && cat > ~/${PI_DIR}/dist/.apk.tmp && mv ~/${PI_DIR}/dist/.apk.tmp ~/${PI_DIR}/dist/VibeMessenger.apk`], {
+    input: fs.readFileSync(APK), stdio: ['pipe', 'inherit', 'inherit'],
+  });
+}
+
 if (!process.argv.includes('--no-pi')) {
   say(`Updating the Raspberry Pi (${PI_HOST})…`);
   run('ssh', [PI_HOST, `sh ~/${PI_DIR}/scripts/pi-update.sh`]);

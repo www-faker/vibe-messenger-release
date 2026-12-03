@@ -1,6 +1,7 @@
 // Vibe Messenger server (Node.js + Express).
 // Start with:  npm start      (or `npm run dev` to restart automatically when files change)
 import http from 'node:http';
+import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import helmet from 'helmet';
@@ -68,6 +69,14 @@ app.use('/api/notes', requireUser, requireActive, noteRoutes);
 app.use('/api', requireUser, requireActive, accountRoutes, socialRoutes, groupRoutes, messageRoutes);
 app.use('/api', () => {
   throw new HttpError(404, 'Not found');
+});
+
+// The Android app (built with `npm run apk`, copied to the Pi by `npm run release`).
+const APK_FILE = path.join(ROOT, 'dist', 'VibeMessenger.apk');
+app.get('/download/VibeMessenger.apk', (req, res) => {
+  if (!fs.existsSync(APK_FILE)) return res.status(404).type('text').send('The Android app is not available on this server yet.');
+  res.set({ 'Content-Type': 'application/vnd.android.package-archive', 'Cache-Control': 'no-cache' });
+  res.download(APK_FILE, 'VibeMessenger.apk');
 });
 
 // The website itself (HTML/CSS/JS)
