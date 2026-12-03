@@ -50,6 +50,36 @@
     </div>
   </div>
 
+  <!-- ============ Confirm your email / banned ============ -->
+  <div id="gate-view" class="auth hidden">
+    <div class="auth-card">
+      <div class="brand">
+        <div id="gate-logo" class="logo">✉️</div>
+        <h1 id="gate-title">Confirm your email</h1>
+      </div>
+      <div id="gate-verify">
+        <p>We sent a link to <b id="gate-email"></b>. Open it to start using Vibe Messenger.</p>
+        <p class="muted small-text">No email? Check your spam folder, or send it again. The link works for 24 hours.</p>
+        <p id="gate-pending" class="muted small-text hidden"></p>
+        <div class="gate-actions">
+          <button id="gate-check" type="button" class="btn primary block">I've confirmed it</button>
+          <button id="gate-resend" type="button" class="btn ghost block">Send the email again</button>
+          <button id="gate-change" type="button" class="btn ghost block">Wrong email? Change it</button>
+        </div>
+        <form id="gate-email-form" class="hidden" novalidate>
+          <label>New email <input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
+          <label>Your password <input name="password" type="password" autocomplete="current-password" maxlength="128" required /></label>
+          <button class="btn primary block" type="submit">Send link to the new email</button>
+        </form>
+      </div>
+      <div id="gate-banned" class="hidden">
+        <p id="gate-ban-text"></p>
+      </div>
+      <p id="gate-error" class="error" role="alert"></p>
+      <button id="gate-logout" type="button" class="text-link">Log out</button>
+    </div>
+  </div>
+
   <!-- ============ App ============ -->
   <div id="app-view" class="app hidden">
     <aside class="sidebar">
@@ -241,6 +271,22 @@
     <section class="settings-section">
       <h4>Appearance</h4>
       <button type="button" class="btn ghost" data-theme-toggle>Switch light / dark theme</button>
+    </section>
+
+    <section class="settings-section">
+      <h4>Email</h4>
+      <p class="muted small-text">Your email: <b id="settings-email-2"></b> (only you can see it)</p>
+      <div id="email-pending" class="pending-box hidden">
+        <span id="email-pending-text"></span>
+        <button id="email-pending-cancel" type="button" class="btn ghost small">Cancel</button>
+      </div>
+      <form id="email-form" class="email-form" novalidate>
+        <label>New email <input name="email" type="email" autocomplete="email" maxlength="254" required /></label>
+        <label>Current password <input name="password" type="password" autocomplete="current-password" maxlength="128" required /></label>
+        <p class="muted small-text">We send a link to the new email. Your email only changes after you open it.</p>
+        <button type="submit" class="btn primary small">Change email</button>
+      </form>
+      <label class="check-row"><input id="email-optout" type="checkbox" /> Don't send me "how do you like the app?" emails</label>
     </section>
 
     <section class="settings-section">

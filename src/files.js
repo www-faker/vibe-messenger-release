@@ -56,19 +56,6 @@ export async function readNotes(userId) {
 export const writeNotes = (userId, notes) => writeFileAtomic(notesPath(userId), JSON.stringify(notes));
 export const deleteNotesFile = (userId) => removeQuietly(notesPath(userId));
 
-// "About me" lives in its own small file per user (the database stays unchanged).
-const profilePath = (userId) => path.join(DIRS.profiles, `${userId}.json`);
-export async function readProfile(userId) {
-  try {
-    const data = JSON.parse(await fs.readFile(profilePath(userId), 'utf8'));
-    return { about: typeof data.about === 'string' ? data.about : '' };
-  } catch {
-    return { about: '' };
-  }
-}
-export const writeProfile = (userId, profile) => writeFileAtomic(profilePath(userId), JSON.stringify(profile));
-export const deleteProfileFile = (userId) => removeQuietly(profilePath(userId));
-
 // Group photo + description live in the group's own folder (uploads/<chatId>/), so they are
 // deleted together with the group. Names start with "_" so they can never clash with media files.
 export const groupPhotoPath = (chatId) => path.join(chatDir(chatId), '_group.jpg');

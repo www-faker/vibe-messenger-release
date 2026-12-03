@@ -12,7 +12,10 @@ Everything (accounts, messages, photos, videos, profile photos, notes) is saved 
 - **Private chat**: a chat with only yourself, pinned at the top
 - **Private notes** (Notes tab), only visible to you, saved automatically
 - **Settings**: change photo, theme, change password (needs the old one), log out, delete account
+- **Email confirmation**: new accounts get a link by email and can use the app after opening it
+- **Change email** (needs your password + a link sent to the new address; the old address is told)
 - **Forgot password**: reset link by email
+- **Admin center** (only on the server PC): users, bans, emails, files. See below.
 - Every important action asks "Are you sure? (action)" first
 - Real-time updates (WebSockets), unread counters, light (navy/white) and dark (dark blue/gray) theme, works on phones
 
@@ -33,7 +36,8 @@ Everything is in the **`data/`** folder next to `server.js`:
 | Photos & videos | `data/uploads/<chat id>/` |
 | Profile photos | `data/avatars/<user id>.jpg` |
 | Private notes | `data/notes/<user id>.json` |
-| "About me" text | `data/profiles/<user id>.json` |
+| "About me", email confirmed, ban, email settings | `data/profiles/<user id>.json` |
+| Admin center: email templates, automatic-email settings, email log | `data/admin/` |
 | Login-token secret (if not set in `.env`) | `data/jwt-secret.key` |
 
 **Back up = copy the `data/` folder** (ideally while the server is stopped). Nothing in `data/` is reachable from the internet except through the app's own checks: people can only open photos of chats they're in, notes only by their owner.
@@ -101,6 +105,22 @@ npm run online:dev      # same, but the server restarts by itself when you edit 
 - Only your PC can change where the link points (it needs `LINK_SECRET` from `.env`).
 - The Worker lives in `redirect-worker/`.
 
+## Admin center
+A separate page that only works **on the server PC**: http://localhost:8788 (it listens on `127.0.0.1` only and refuses anything coming through the tunnel).
+
+- **Dashboard**: users, verified, banned, active today, messages, files, emails sent
+- **Users**: search, filter, details (friends, friend requests, chats, message counts, photos, About me, last seen, emails sent). Message texts stay private.
+  Actions: create user, ban/unban with a reason, delete, set password, send password-reset email, change email, mark verified, resend confirmation, log out everywhere, remove photo / About me
+- **Emails**: write an email or pick a template and send it to one person, picked people or everyone (`{username}` and `{email}` are filled in). Templates editor, email log.
+  **Automatic**: welcome email when someone confirms their email, and a "Do you enjoy the app?" email N days after sign-up (once per person; people can turn it off in Settings)
+- **Files**: all photos/videos with chat, sender and size; open or delete (deletes the message too), unused files, profile photos
+
+Login is set in `.env` (only a salted hash of the password is stored). Change it with:
+```bash
+npm run admin-password
+```
+`ADMIN_PORT` changes the port, `ADMIN_DISABLED=1` turns the admin center off.
+
 ## Password-reset emails
 Any SMTP provider works; you only fill in `SMTP_*` in `.env` and restart. Without it, reset links are printed in the server terminal (fine for testing).
 
@@ -132,6 +152,8 @@ When the server starts it says `Email: connected ✓` if the login works.
 | XSS | Text always rendered as text; strict Content-Security-Policy (helmet) |
 | Uploads | File type checked from the real bytes (renamed scripts refused), size limits, random file names, served only to chat members with `nosniff` |
 | Password reset | Signed link, 30 minutes, works once; same answer whether or not the email exists; links always use `PUBLIC_URL` (can't be redirected); logs out other sessions |
+| Email confirmation | Signed link (24 h) tied to the current address; the app is locked until it's confirmed. Email changes need the password + a link to the new address. |
+| Admin center | Separate server on `127.0.0.1` only, Host/Origin checks, hashed password, lockout after 5 wrong logins, 8-hour session |
 | Delete account | Needs your password; removes profile, messages, files, notes, friendships and sessions |
 | Network | Listens only on `127.0.0.1` by default; Cloudflare Tunnel adds HTTPS + DDoS protection |
 
@@ -148,6 +170,11 @@ src/mailer.js          reset emails (nodemailer / SMTP)
 src/files.js           photos, videos, avatars, notes on disk
 src/chat-data.js       shared chat/message helpers
 src/routes/*.js        API: auth, account, social (friends + chats), messages, notes
+src/user-state.js      per-user flags (verified, banned, About me…) in data/profiles/
+src/account-actions.js shared account actions (used by the app and the admin center)
+src/auto-emails.js     email templates, welcome / feedback emails, email log
+src/admin/             admin center server + API (127.0.0.1 only)
+admin/                 admin center website
 public/                the website (index.html, style.css, app.js)
 scripts/migrate-from-wrangler.js   one-time import from the old Cloudflare version
 old-cloudflare-version/            the previous Cloudflare Workers backend (not used)

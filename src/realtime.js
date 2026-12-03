@@ -1,6 +1,7 @@
 // Live updates over WebSockets (the "ws" package), at /ws.
 import { WebSocketServer } from 'ws';
 import { originAllowed, userFromRequest } from './security.js';
+import { getState } from './user-state.js';
 
 const sockets = new Map(); // userId -> Set<WebSocket>
 
@@ -18,6 +19,8 @@ export function attachRealtime(server) {
     if (!originAllowed(req, req.headers.origin)) return reject(403, 'Forbidden');
     const user = userFromRequest(req);
     if (!user) return reject(401, 'Unauthorized');
+    // Unverified users may connect (they get told live when their email is confirmed); banned users may not.
+    if (getState(user.id).banned) return reject(403, 'Forbidden');
 
     wss.handleUpgrade(req, socket, head, (ws) => {
       ws.userId = user.id;
@@ -62,6 +65,7 @@ export function notify(userIds, event) {
   }
 }
 
-export function disconnectUser(userId) {
-  for (const ws of sockets.get(userId) || []) ws.close(4001, 'Account deleted');
+// 4001 = logged out / account deleted, 4003 = banned.
+export function disconnectUser(userId, code = 4001, reason = 'Logged out') {
+  for (const ws of sockets.get(userId) || []) ws.close(code, reason);
 }

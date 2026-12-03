@@ -16,6 +16,7 @@ export const DIRS = {
   notes: path.join(DATA_DIR, 'notes'), // private notes: notes/<userId>.json
   profiles: path.join(DATA_DIR, 'profiles'), // "About me" text: profiles/<userId>.json
   tmp: path.join(DATA_DIR, 'tmp'), // uploads in progress
+  admin: path.join(DATA_DIR, 'admin'), // admin center: email templates, automatic email settings, email log
 };
 for (const dir of [DATA_DIR, ...Object.values(DIRS)]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 
@@ -46,6 +47,7 @@ export const SMTP_READY = Boolean(SMTP.host && SMTP.user && SMTP.pass);
 // Or Brevo's email API (takes priority over SMTP when set).
 export const BREVO_API_KEY = (process.env.BREVO_API_KEY || '').trim();
 export const MAIL_FROM = (process.env.MAIL_FROM || '').trim();
+export const MAIL_REPLY_TO = (process.env.MAIL_REPLY_TO || '').trim(); // optional: where replies go
 export const MAIL_READY = SMTP_READY || Boolean(BREVO_API_KEY);
 
 // Limits
@@ -55,6 +57,10 @@ export const REFRESH_GRACE_MS = 30_000; // two tabs refreshing at the same momen
 export const RESET_TTL_SEC = 30 * 60; // password reset link: 30 minutes
 export const JWT_ISSUER = 'vibe-messenger';
 export const RESET_AUDIENCE = 'vibe-messenger-reset';
+export const VERIFY_TTL_SEC = 24 * 60 * 60; // email verification / email change links: 24 hours
+export const VERIFY_AUDIENCE = 'vibe-messenger-verify-email';
+export const EMAIL_CHANGE_AUDIENCE = 'vibe-messenger-change-email';
+export const ADMIN_PORT = Number(process.env.ADMIN_PORT) || 8788;
 export const MAX_MESSAGE_LENGTH = 2000;
 export const MAX_GROUP_NAME = 50;
 export const MAX_GROUP_MEMBERS = 100;

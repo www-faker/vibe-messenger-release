@@ -646,3 +646,14 @@ html { -webkit-tap-highlight-color: transparent; }
 .check-row input { width: auto; margin: 0; }
 a.btn { display: inline-block; text-decoration: none; text-align: center; }
 a.text-link { text-align: center; }
+
+/* ===================== Confirm email / banned / email settings ===================== */
+.gate-actions { display: flex; flex-direction: column; gap: 8px; margin: 16px 0 8px; }
+#gate-email-form { margin-top: 12px; }
+#gate-verify p, #gate-banned p { overflow-wrap: anywhere; }
+.email-form { display: flex; flex-direction: column; gap: 4px; margin: 8px 0 12px; }
+.email-form .btn { align-self: flex-start; }
+.pending-box { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; justify-content: space-between; background: var(--surface); border-radius: 10px; padding: 8px 12px; margin: 6px 0; overflow-wrap: anywhere; }
+.pending-box span { min-width: 0; flex: 1; }
+.check-row { display: flex; gap: 8px; align-items: center; font-weight: 500; }
+.check-row input { width: auto; margin: 0; }

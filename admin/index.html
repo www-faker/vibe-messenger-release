@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>Admin center · Vibe Messenger</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%23b8322b'/><path d='M25 30h50a6 6 0 0 1 6 6v26a6 6 0 0 1-6 6H45l-14 12v-12h-6a6 6 0 0 1-6-6V36a6 6 0 0 1 6-6z' fill='white'/></svg>" />
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/admin.css" />
+</head>
+<body>
+  <!-- Login -->
+  <div id="login-view" class="login hidden">
+    <form id="login-form" class="login-card" novalidate>
+      <div class="brand"><span class="logo">🛡️</span><div><h1>Admin center</h1><p class="muted">Vibe Messenger · only on this PC</p></div></div>
+      <label>Username <input name="username" autocomplete="username" required /></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+      <p id="login-error" class="error"></p>
+      <button class="btn primary block" type="submit">Log in</button>
+    </form>
+  </div>
+
+  <!-- App -->
+  <div id="app-view" class="layout hidden">
+    <aside class="nav">
+      <div class="nav-brand"><span class="logo">🛡️</span><div><b>Admin center</b><small>Vibe Messenger</small></div></div>
+      <nav>
+        <a href="#/dashboard" data-nav="dashboard">📊 Dashboard</a>
+        <a href="#/users" data-nav="users">👥 Users</a>
+        <a href="#/emails" data-nav="emails">✉️ Emails</a>
+        <a href="#/files" data-nav="files">🗂️ Files</a>
+      </nav>
+      <div class="nav-foot">
+        <span id="admin-name" class="muted"></span>
+        <div class="row">
+          <button class="icon-btn" data-theme-toggle title="Switch theme" aria-label="Switch theme"></button>
+          <button id="logout-btn" class="btn ghost small">Log out</button>
+        </div>
+      </div>
+    </aside>
+    <main id="main" class="main"></main>
+  </div>
+
+  <!-- Reusable dialog -->
+  <dialog id="modal" class="modal">
+    <form id="modal-form" novalidate>
+      <h3 id="modal-title"></h3>
+      <div id="modal-body"></div>
+      <p id="modal-error" class="error"></p>
+      <div id="modal-actions" class="modal-actions"></div>
+    </form>
+  </dialog>
+  <div id="toast" class="toast hidden" role="status"></div>
+  <script src="/admin.js" defer></script>
+</body>
+</html>

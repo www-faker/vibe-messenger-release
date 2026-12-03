@@ -1,4 +1,4 @@
-// Script for the separate pages: /reset-password and /change-password
+// Script for the separate pages: /reset-password, /change-password and /verify-email
 'use strict';
 
 const $ = (sel) => document.querySelector(sel);
@@ -41,8 +41,60 @@ async function withButton(form, fn) {
   }
 }
 
+// Who is logged in (renews the 15-minute login token if needed). null = not logged in.
+async function whoAmI() {
+  try {
+    return (await post('/me')).user;
+  } catch (err) {
+    if (err.status === 403) return { blocked: true }; // logged in, but unverified or banned
+    if (err.status !== 401) return null;
+  }
+  try {
+    const r = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' });
+    if (!r.ok) return null;
+    return (await post('/me')).user;
+  } catch {
+    return null;
+  }
+}
+
+// The bottom link says "Back to chats" when you're logged in, "Back to log in" when you're not.
+function labelBackLink(loggedIn) {
+  const link = $('#back-link');
+  if (link) link.textContent = loggedIn ? '← Back to chats' : '← Back to log in';
+}
+
+/* ========================= /verify-email ========================= */
+async function verifyPage() {
+  const m = location.hash.match(/^#token=([\w.-]+)$/);
+  const token = m ? m[1] : null;
+  if (token) history.replaceState(null, '', location.pathname);
+  const done = (icon, title, text, hint = '') => {
+    $('#verify-icon').textContent = icon;
+    $('#verify-title').textContent = title;
+    $('#verify-text').textContent = text;
+    $('#verify-hint').textContent = hint;
+  };
+  if (!token) {
+    done('🤔', 'No link found', 'Open the link from the email we sent you (the whole link).');
+  } else {
+    try {
+      const r = await post('/auth/verify-email', { token });
+      if (r.kind === 'change') done('✅', 'Email changed', `Your email is now ${r.email}.`, 'We told your old email address about the change.');
+      else done('✅', 'Email confirmed', `Thanks, ${r.username}! You can use Vibe Messenger now.`);
+      show('#verify-open');
+    } catch (err) {
+      done('⚠️', "That didn't work", err.message, 'You can ask for a new link in the app (log in and press "Send the email again").');
+    }
+  }
+  const me = await whoAmI();
+  labelBackLink(!!me);
+  if (me) $('#verify-open').textContent = 'Back to chats';
+}
+
 /* ========================= /reset-password ========================= */
 function resetPage() {
+  whoAmI().then((me) => labelBackLink(!!me));
   // Opened from the email? The token is in the #part of the link (never sent to any server).
   const m = location.hash.match(/^#token=([\w.-]+)$/);
   const token = m ? m[1] : null;
@@ -95,6 +147,7 @@ function resetPage() {
         form.reset();
         show('#newpass-form', false);
         show('#newpass-done');
+        labelBackLink(true); // a successful reset logs you in
         $('#page-subtitle').textContent = 'All set!';
       } catch (err) {
         errEl.textContent = err.message;
@@ -109,24 +162,10 @@ function resetPage() {
 
 /* ======================== /change-password ========================= */
 async function changePage() {
-  // Make sure we're logged in (renewing the 15-minute login token if needed).
-  let me = null;
-  try {
-    me = (await post('/me')).user;
-  } catch (err) {
-    if (err.status === 401) {
-      try {
-        await fetch('/api/auth/refresh', { method: 'POST', credentials: 'same-origin' }).then((r) => {
-          if (!r.ok) throw new Error();
-        });
-        me = (await post('/me')).user;
-      } catch {
-        /* not logged in */
-      }
-    }
-  }
-  if (!me) {
-    $('#page-subtitle').textContent = 'Not logged in';
+  const me = await whoAmI();
+  labelBackLink(!!me);
+  if (!me || me.blocked) {
+    $('#page-subtitle').textContent = me ? 'Confirm your email in the app first' : 'Not logged in';
     show('#need-login');
     return;
   }
@@ -172,3 +211,4 @@ async function changePage() {
 
 if (document.body.dataset.page === 'reset') resetPage();
 if (document.body.dataset.page === 'change') changePage();
+if (document.body.dataset.page === 'verify') verifyPage();

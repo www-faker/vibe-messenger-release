@@ -4,13 +4,17 @@ import { q, tx } from '../db.js';
 import {
   HttpError, str, now, sha256Hex, clientIp, enforceLimit, recordEvent, hashPassword, verifyPassword,
   isLegacyHash, fakePasswordCheck, validatePassword, issueTokens, clearAuthCookies, cookieNames, parseCookies,
-  signToken, verifyToken, originOf, usernameProblem,
+  signToken, verifyToken, originOf, bannedMessage,
 } from '../security.js';
 import {
-  LIMITS, EMAIL_RE, REFRESH_GRACE_MS, RESET_TTL_SEC, RESET_AUDIENCE, PUBLIC_URL, MAIL_READY,
+  LIMITS, EMAIL_RE, VERIFY_AUDIENCE, EMAIL_CHANGE_AUDIENCE, REFRESH_GRACE_MS, RESET_TTL_SEC, RESET_AUDIENCE, PUBLIC_URL, MAIL_READY,
 } from '../config.js';
-import { sendResetEmail } from '../mailer.js';
-import { emailProblem, emailFormatProblem } from '../email-check.js';
+import { sendResetEmail, sendEmailChangedNotice } from '../mailer.js';
+import { createUser, sendVerification, markVerified, applyEmailChange } from '../account-actions.js';
+import { getState, updateState } from '../user-state.js';
+import { onEmailVerified } from '../auto-emails.js';
+import { notify } from '../realtime.js';
+import { emailFormatProblem } from '../email-check.js';
 
 const router = express.Router();
 router.use(express.json({ limit: '16kb' }));
@@ -20,29 +24,10 @@ router.post('/register', async (req, res) => {
   const ip = clientIp(req);
   enforceLimit(`register:${ip}`, LIMITS.registerPerIp, 'Too many sign-ups from your network. Try again later.');
   const b = body(req);
-  const username = str(b.username).trim();
-  const email = str(b.email).trim().toLowerCase();
-  const password = str(b.password);
-  const badName = usernameProblem(username);
-  if (badName) throw new HttpError(400, badName);
-  validatePassword(password, username, email);
-  const badEmail = await emailProblem(email); // format, Gmail rules, typos, and does the domain take email?
-  if (badEmail) throw new HttpError(400, badEmail);
-
-  const taken = q('SELECT username = $u AS sameName FROM users WHERE username = $u OR email = $e').get({ u: username, e: email });
-  if (taken) throw new HttpError(409, taken.sameName ? 'That username is taken' : 'That email is already registered');
-
-  const { hash, salt } = await hashPassword(password);
-  let user;
-  try {
-    user = q(
-      'INSERT INTO users (username, email, password_hash, salt, created_at) VALUES (?, ?, ?, ?, ?) RETURNING id, username, email',
-    ).get(username, email, hash, salt, now());
-  } catch (err) {
-    if (String(err.message).includes('UNIQUE')) throw new HttpError(409, 'That username or email is taken');
-    throw err;
-  }
+  const user = await createUser({ username: str(b.username), email: str(b.email), password: str(b.password) });
   recordEvent(`register:${ip}`);
+  // The account works only after the email is confirmed (the app shows a "check your inbox" screen).
+  sendVerification(user, isLocal(req) ? originOf(req) : undefined).catch((err) => console.error('verification email failed:', err.message));
   issueTokens(req, res, user);
 });
 
@@ -70,6 +55,9 @@ router.post('/login', async (req, res) => {
     throw new HttpError(401, 'Wrong login details');
   }
   q('DELETE FROM rate_events WHERE key = ?').run(`login-id:${identifier}`);
+  const ban = getState(row.id).banned;
+  if (ban) throw new HttpError(403, bannedMessage(ban), 'banned');
+  updateState(row.id, { lastSeenAt: now() }).catch(() => {});
   if (isLegacyHash(row.salt)) {
     // Upgrade older password hashes to the stronger setting now that we know the password.
     const { hash, salt } = await hashPassword(password);
@@ -98,6 +86,13 @@ router.post('/refresh', (req, res) => {
   if (!changes) return res.json({ ok: true });
   const user = q('SELECT id, username, email FROM users WHERE id = ?').get(row.user_id);
   if (!user) throw new HttpError(401, 'Not logged in');
+  const st = getState(user.id);
+  if (st.banned) {
+    q('DELETE FROM refresh_tokens WHERE user_id = ?').run(user.id);
+    clearAuthCookies(req, res);
+    throw new HttpError(403, bannedMessage(st.banned), 'banned');
+  }
+  if (!st.lastSeenAt || now() - st.lastSeenAt > 5 * 60 * 1000) updateState(user.id, { lastSeenAt: now() }).catch(() => {});
   issueTokens(req, res, user, row.family_id);
 });
 
@@ -139,7 +134,7 @@ router.post('/forgot', async (req, res) => {
   res.json({ ok: true, message: 'If an account uses that email, a reset link is on its way. Check your inbox and spam folder.' });
 
   const user = q('SELECT id, username, email, password_hash FROM users WHERE email = ?').get(email);
-  if (!user) return;
+  if (!user || getState(user.id).banned) return;
   const token = signToken({ sub: String(user.id), fp: fingerprint(user.password_hash) }, RESET_TTL_SEC, RESET_AUDIENCE);
   const link = `${base}/reset-password#token=${token}`; // the token stays in the #part: never sent to servers or logs
   if (!MAIL_READY) {
@@ -170,6 +165,41 @@ router.post('/reset', async (req, res) => {
     q('DELETE FROM rate_events WHERE key IN (?, ?)').run(`login-id:${user.username.toLowerCase()}`, `login-id:${user.email}`);
   });
   issueTokens(req, res, user);
+});
+
+/* ------------------- email verification / email change ------------------- */
+// The link in the email opens /verify-email#token=..., which posts the token here. No login needed.
+router.post('/verify-email', async (req, res) => {
+  const token = str(body(req).token);
+  const invalid = 'This link is invalid or expired. Log in and ask for a new one.';
+  const ip = clientIp(req);
+  enforceLimit(`verify-ip:${ip}`, [30, 60 * 60 * 1000], 'Too many attempts. Try again later.');
+  recordEvent(`verify-ip:${ip}`);
+
+  const v = verifyToken(token, VERIFY_AUDIENCE);
+  if (v) {
+    const user = q('SELECT id, username, email FROM users WHERE id = ?').get(v.id);
+    if (!user || v.em !== sha256Hex(user.email).slice(0, 32)) throw new HttpError(400, invalid);
+    if (!getState(user.id).emailVerified) await markVerified(user.id);
+    notify([user.id], { type: 'account:update' });
+    return res.json({ ok: true, kind: 'verify', email: user.email, username: user.username });
+  }
+
+  const c = verifyToken(token, EMAIL_CHANGE_AUDIENCE);
+  if (c) {
+    const user = q('SELECT id, username, email FROM users WHERE id = ?').get(c.id);
+    if (!user) throw new HttpError(400, invalid);
+    if (user.email === c.to) return res.json({ ok: true, kind: 'change', email: user.email, username: user.username }); // clicked twice
+    if (c.old !== sha256Hex(user.email).slice(0, 32) || getState(user.id).pendingEmail !== c.to) throw new HttpError(400, invalid);
+    const wasVerified = getState(user.id).emailVerified;
+    const changed = await applyEmailChange(user.id, c.to, { verified: true });
+    if (!wasVerified) onEmailVerified(user.id);
+    // Tell the old address, in case it wasn't the owner who did this.
+    if (MAIL_READY && wasVerified) sendEmailChangedNotice(user, changed.oldEmail, c.to).catch(() => {});
+    notify([user.id], { type: 'account:update' });
+    return res.json({ ok: true, kind: 'change', email: c.to, username: user.username });
+  }
+  throw new HttpError(400, invalid);
 });
 
 export default router;

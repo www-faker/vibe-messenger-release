@@ -6,7 +6,9 @@ import express from 'express';
 import helmet from 'helmet';
 import { PORT, HOST, ROOT, DATA_DIR, PUBLIC_URL, MAIL_READY } from './src/config.js';
 import { DB_FILE } from './src/db.js';
-import { HttpError, originAllowed, requireUser } from './src/security.js';
+import { HttpError, originAllowed, requireUser, requireActive } from './src/security.js';
+import { startAutoEmails } from './src/auto-emails.js';
+import { startAdmin } from './src/admin/server.js';
 import { attachRealtime } from './src/realtime.js';
 import { verifyMailer, mailProvider } from './src/mailer.js';
 import authRoutes from './src/routes/auth.js';
@@ -62,8 +64,8 @@ app.use('/api', (req, res, next) => {
 });
 
 app.use('/api/auth', authRoutes);
-app.use('/api/notes', requireUser, noteRoutes);
-app.use('/api', requireUser, accountRoutes, socialRoutes, groupRoutes, messageRoutes);
+app.use('/api/notes', requireUser, requireActive, noteRoutes);
+app.use('/api', requireUser, requireActive, accountRoutes, socialRoutes, groupRoutes, messageRoutes);
 app.use('/api', () => {
   throw new HttpError(404, 'Not found');
 });
@@ -75,7 +77,8 @@ app.use(express.static(path.join(ROOT, 'public'), { dotfiles: 'deny', extensions
 // Errors -> clean JSON answers (no stack traces to the browser)
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
-  if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+  if (err instanceof HttpError) return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+  if (err.status && err.status < 500 && err.message) return res.status(err.status).json({ error: err.message });
   if (err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'Videos can be at most 25 MB' });
   if (err.name === 'MulterError') return res.status(400).json({ error: 'Invalid upload' });
   if (err.type === 'entity.too.large') return res.status(413).json({ error: 'Request too large' });
@@ -93,7 +96,10 @@ server.listen(PORT, HOST, async () => {
   console.log(`   Data folder:    ${DATA_DIR}`);
   console.log(`   Database:       ${path.relative(ROOT, DB_FILE)}`);
   if (MAIL_READY) console.log(`   Email:          ${mailProvider}: ${(await verifyMailer()) ? 'connected ✓' : 'NOT working, see the message above'}`);
-  else console.log('   Email:          not set up (reset links are printed here instead)');
+  else console.log('   Email:          not set up (reset and verification links are printed here instead)');
+  startAutoEmails();
+  const admin = await startAdmin();
+  if (admin) console.log(`   Admin center:   ${admin} (only on this PC)`);
   console.log('');
 });
 

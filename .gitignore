@@ -6,3 +6,6 @@ data/
 .wrangler/
 .dev.vars
 old-cloudflare-version/.dev.vars
+
+# Local backups (contain user data)
+backups/

@@ -105,7 +105,11 @@ async function api(path, { method = 'GET', body, raw, contentType } = {}, retrie
     if (!retried && (await refreshTokens())) return api(path, { method, body, raw, contentType }, true);
     if (state.me) resetToAuth();
   }
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (res.status === 403 && (data.code === 'banned' || data.code === 'verify_email') && state.me) {
+    if (data.code === 'banned') showBanned(data.error);
+    else showVerifyGate();
+  }
+  if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { code: data.code });
   return data;
 }
 
@@ -357,6 +361,8 @@ authForm.addEventListener('submit', async (e) => {
 
 function showAuth() {
   $('#app-view').classList.add('hidden');
+  $('#gate-view').classList.add('hidden');
+  stopGateWatch();
   $('#auth-view').classList.remove('hidden');
   document.title = 'Vibe Messenger';
   setTimeout(() => authForm.username.focus(), 0);
@@ -377,6 +383,9 @@ function resetToAuth() {
 async function startApp(user) {
   state.me = user;
   lastRefresh = Date.now();
+  if (user.emailVerified === false) return showVerifyGate();
+  stopGateWatch();
+  $('#gate-view').classList.add('hidden');
   $('#auth-view').classList.add('hidden');
   $('#app-view').classList.remove('hidden');
   renderMe();
@@ -1580,6 +1589,7 @@ function renderSettingsProfile() {
   $('#settings-email').textContent = state.me.email || '';
   $('#about-input').value = state.me.about || '';
   updateAboutCounter();
+  renderEmailSettings();
 }
 
 /* ---------- About me ---------- */
@@ -1684,12 +1694,10 @@ $('#chat-header-who').addEventListener('click', () => {
 $('#me-who').addEventListener('click', () => openProfile(state.me.id));
 
 $('#settings-btn').addEventListener('click', async () => {
-  if (!state.me.email) {
-    try {
-      state.me = (await api('/me')).user;
-    } catch {
-      /* ignore */
-    }
+  try {
+    Object.assign(state.me, (await api('/me')).user);
+  } catch {
+    /* ignore */
   }
   renderSettingsProfile();
   settingsDialog.showModal();
@@ -1836,6 +1844,11 @@ function connectWs() {
       resetToAuth(); // account deleted on another device
       return;
     }
+    if (e.code === 4003) {
+      showBanned('This account was blocked by the admin.');
+      api('/me').catch(() => {}); // the server answers with the full message (and reason)
+      return;
+    }
     setConn(false);
     const delay = Math.min(30000, 1000 * 2 ** state.wsRetry++);
     setTimeout(async () => {
@@ -1887,10 +1900,172 @@ function handleEvent(ev) {
     case 'avatar:update':
       bumpAvatar(ev.userId, ev.v);
       break;
+    case 'account:update':
+      refreshMe();
+      break;
     case 'profile:update':
       if (ev.userId === state.me.id) api('/me').then(({ user }) => (state.me.about = user.about)).catch(() => {});
       if (profileShownId === ev.userId && $('#profile-dialog').open) openProfile(ev.userId);
       break;
+  }
+}
+
+
+/* ===================== Confirm your email / banned ===================== */
+let gateTimer = null;
+function stopGateWatch() {
+  clearInterval(gateTimer);
+  gateTimer = null;
+  window.removeEventListener('focus', checkVerified);
+}
+function gateCommon(kind) {
+  const ws = state.ws;
+  state.ws = null;
+  ws?.close();
+  $$('dialog[open]').forEach((d) => d.close());
+  $('#app-view').classList.add('hidden');
+  $('#auth-view').classList.add('hidden');
+  $('#gate-view').classList.remove('hidden');
+  $('#gate-verify').classList.toggle('hidden', kind !== 'verify');
+  $('#gate-banned').classList.toggle('hidden', kind !== 'banned');
+  $('#gate-error').textContent = '';
+}
+function showVerifyGate() {
+  gateCommon('verify');
+  $('#gate-logo').textContent = '✉️';
+  $('#gate-title').textContent = 'Confirm your email';
+  $('#gate-email').textContent = state.me.email || 'your email';
+  $('#gate-pending').classList.toggle('hidden', !state.me.pendingEmail);
+  $('#gate-pending').textContent = state.me.pendingEmail ? `A link was also sent to ${state.me.pendingEmail} (the new email you asked for).` : '';
+  document.title = 'Confirm your email · Vibe Messenger';
+  // Opening the link (in this or another tab) confirms it: notice that automatically.
+  if (!gateTimer) {
+    gateTimer = setInterval(checkVerified, 6000);
+    window.addEventListener('focus', checkVerified);
+  }
+}
+function showBanned(message) {
+  stopGateWatch();
+  gateCommon('banned');
+  $('#gate-logo').textContent = '⛔';
+  $('#gate-title').textContent = 'Account blocked';
+  $('#gate-ban-text').textContent = message || 'This account was blocked by the admin.';
+  document.title = 'Vibe Messenger';
+}
+async function checkVerified(manual) {
+  if (!state.me || $('#gate-view').classList.contains('hidden')) return stopGateWatch();
+  try {
+    const { user } = await api('/me');
+    if (user.emailVerified) {
+      stopGateWatch();
+      await startApp(user);
+      toast('Email confirmed. Welcome! 🎉');
+    } else {
+      state.me = user;
+      if (manual === true) $('#gate-error').textContent = "Not confirmed yet: open the link in the email we sent you.";
+      showVerifyGate();
+    }
+  } catch (err) {
+    if (manual === true && !state.me) return;
+    if (manual === true) $('#gate-error').textContent = err.message;
+  }
+}
+$('#gate-check').addEventListener('click', () => checkVerified(true));
+$('#gate-resend').addEventListener('click', async (e) => {
+  e.currentTarget.disabled = true;
+  try {
+    const r = await api('/me/verify/resend', { method: 'POST' });
+    if (r.alreadyVerified) return checkVerified(true);
+    $('#gate-error').textContent = '';
+    toast(`Sent again to ${r.email}`);
+  } catch (err) {
+    $('#gate-error').textContent = err.message;
+  } finally {
+    e.currentTarget.disabled = false;
+  }
+});
+$('#gate-change').addEventListener('click', () => {
+  $('#gate-email-form').classList.toggle('hidden');
+  $('#gate-email-form').email.focus();
+});
+$('#gate-email-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  try {
+    const r = await api('/me/email', { method: 'POST', body: { email: f.email.value.trim(), password: f.password.value } });
+    f.reset();
+    f.classList.add('hidden');
+    state.me.pendingEmail = r.pendingEmail;
+    showVerifyGate();
+    toast(`Link sent to ${r.pendingEmail}`);
+  } catch (err) {
+    $('#gate-error').textContent = err.message;
+  }
+});
+$('#gate-logout').addEventListener('click', async () => {
+  try {
+    await api('/auth/logout', { method: 'POST' });
+  } catch {
+    /* log out locally anyway */
+  }
+  resetToAuth();
+});
+
+/* ---------- Settings: email ---------- */
+function renderEmailSettings() {
+  $('#settings-email-2').textContent = state.me.email || '';
+  const pending = state.me.pendingEmail;
+  $('#email-pending').classList.toggle('hidden', !pending);
+  $('#email-pending-text').textContent = pending ? `Waiting for you to open the link sent to ${pending}` : '';
+  $('#email-optout').checked = !!state.me.emailOptOut;
+}
+$('#email-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  const btn = f.querySelector('button[type=submit]');
+  btn.disabled = true;
+  try {
+    const r = await api('/me/email', { method: 'POST', body: { email: f.email.value.trim(), password: f.password.value } });
+    f.reset();
+    state.me.pendingEmail = r.pendingEmail;
+    renderEmailSettings();
+    toast(`Link sent to ${r.pendingEmail}. Open it to finish.`);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+$('#email-pending-cancel').addEventListener('click', async () => {
+  try {
+    await api('/me/email/pending', { method: 'DELETE' });
+    state.me.pendingEmail = null;
+    renderEmailSettings();
+    toast('Email change cancelled');
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+$('#email-optout').addEventListener('change', async (e) => {
+  try {
+    const r = await api('/me/email-prefs', { method: 'PUT', body: { optOut: e.target.checked } });
+    state.me.emailOptOut = r.emailOptOut;
+    toast(r.emailOptOut ? "OK, we won't send you those emails" : 'Feedback emails turned on');
+  } catch (err) {
+    e.target.checked = !e.target.checked;
+    toast(err.message, true);
+  }
+});
+async function refreshMe() {
+  try {
+    const { user } = await api('/me');
+    Object.assign(state.me, user);
+    renderMe();
+    if (settingsDialog.open) {
+      renderSettingsProfile();
+    }
+  } catch {
+    /* ignore */
   }
 }
 

@@ -4,13 +4,13 @@ import express from 'express';
 import { q, tx } from '../db.js';
 import {
   HttpError, str, now, toId, enforceLimit, recordEvent, checkPassword, hashPassword, verifyPassword,
-  validatePassword, issueTokens, clearAuthCookies, sniffType, jpegSize,
+  validatePassword, issueTokens, clearAuthCookies, sniffType, jpegSize, originOf,
 } from '../security.js';
 import { LIMITS, AVATAR_SIZE, MAX_AVATAR_BYTES, MEDIA_MARK, MAX_ABOUT } from '../config.js';
 import { memberIds, friendIdSet, loadChat, relatedUserIds, parseContent, areFriends } from '../chat-data.js';
-import {
-  avatarPath, chatDir, mediaPath, removeQuietly, writeFileAtomic, deleteNotesFile, readProfile, writeProfile, deleteProfileFile, withLock,
-} from '../files.js';
+import { avatarPath, removeQuietly, writeFileAtomic } from '../files.js';
+import { getState, updateState } from '../user-state.js';
+import { deleteAccount, requestEmailChange } from '../account-actions.js';
 import { notify, disconnectUser } from '../realtime.js';
 
 const router = express.Router();
@@ -20,7 +20,10 @@ const body = (req) => (req.body && typeof req.body === 'object' && !Array.isArra
 router.get('/me', async (req, res) => {
   const user = q('SELECT id, username, email FROM users WHERE id = ?').get(req.user.id);
   if (!user) throw new HttpError(401, 'Not logged in');
-  res.json({ user: { ...user, about: (await readProfile(user.id)).about } });
+  const st = getState(user.id);
+  res.json({
+    user: { ...user, about: st.about, emailVerified: st.emailVerified, pendingEmail: st.pendingEmail, emailOptOut: st.emailOptOut },
+  });
 });
 
 /* ------------------------------ About me ------------------------------ */
@@ -34,7 +37,7 @@ router.put('/me/about', json, async (req, res) => {
   if (about.split('\n').length > 10) throw new HttpError(400, '"About me" can have at most 10 lines');
   enforceLimit(`about:${req.user.id}`, [30, 60 * 60 * 1000], 'Too many changes. Try again later.');
   recordEvent(`about:${req.user.id}`);
-  await withLock(`profile:${req.user.id}`, () => writeProfile(req.user.id, { about }));
+  await updateState(req.user.id, { about });
   notify([req.user.id, ...relatedUserIds(req.user.id)], { type: 'profile:update', userId: req.user.id });
   res.json({ about });
 });
@@ -56,7 +59,7 @@ router.get('/users/:id/profile', async (req, res) => {
     profile: {
       id: user.id,
       username: user.username,
-      about: (await readProfile(id)).about,
+      about: getState(id).about,
       memberSince: user.created_at,
       isMe: id === me,
       isFriend: id !== me && areFriends(me, id),
@@ -81,64 +84,43 @@ router.post('/me/password', json, async (req, res) => {
 });
 
 router.post('/me/delete', json, async (req, res) => {
-  const id = req.user.id;
-  await checkPassword(id, body(req).password);
-
-  // Work out what happens to each chat before deleting anything.
-  const myChats = q('SELECT c.id, c.is_group FROM chats c JOIN chat_members cm ON cm.chat_id = c.id WHERE cm.user_id = ?').all(id);
-  const dropChats = []; // direct chats, private chat, and groups where I'm the last member
-  const removedFrom = new Map(); // chatId -> other members to notify
-  const groupsLeft = new Map();
-  for (const c of myChats) {
-    const others = memberIds(c.id).filter((u) => u !== id);
-    if (!c.is_group || !others.length) {
-      dropChats.push(c.id);
-      if (others.length) removedFrom.set(c.id, others);
-    } else groupsLeft.set(c.id, others);
-  }
-  const friends = [...friendIdSet(id, true)];
-  const dropJson = JSON.stringify(dropChats);
-  // My photos/videos in group chats that live on (files in dropped chats go with their folder).
-  const myMedia = q(
-    `SELECT chat_id, content FROM messages
-     WHERE sender_id = ? AND substr(content, 1, ${MEDIA_MARK.length}) = ? AND chat_id NOT IN (SELECT value FROM json_each(?))`,
-  ).all(id, MEDIA_MARK, dropJson);
-
-  // One transaction: either everything is deleted or nothing is.
-  tx(() => {
-    q('DELETE FROM messages WHERE chat_id IN (SELECT value FROM json_each(?))').run(dropJson);
-    q('DELETE FROM chat_members WHERE chat_id IN (SELECT value FROM json_each(?))').run(dropJson);
-    q('DELETE FROM chats WHERE id IN (SELECT value FROM json_each(?))').run(dropJson);
-    q('DELETE FROM messages WHERE sender_id = ?').run(id);
-    q('DELETE FROM chat_members WHERE user_id = ?').run(id);
-    // Groups I created live on: hand them to the longest-standing remaining member.
-    q(`UPDATE chats SET created_by = (SELECT user_id FROM chat_members WHERE chat_id = chats.id ORDER BY joined_at LIMIT 1)
-       WHERE created_by = ?`).run(id);
-    q('DELETE FROM friendships WHERE requester_id = $id OR addressee_id = $id').run({ id });
-    q('DELETE FROM refresh_tokens WHERE user_id = ?').run(id);
-    q('DELETE FROM users WHERE id = ?').run(id);
-  });
-
-  // Files on disk.
-  await Promise.all([
-    ...dropChats.map((chatId) => removeQuietly(chatDir(chatId), true)),
-    ...myMedia.map((r) => {
-      const { media } = parseContent(r.content);
-      return media ? removeQuietly(mediaPath(r.chat_id, media)) : null;
-    }),
-    removeQuietly(avatarPath(id)),
-    deleteNotesFile(id),
-    deleteProfileFile(id),
-  ]);
-
-  // Tell everyone affected, then close this user's live connections.
-  for (const [chatId, others] of removedFrom) notify(others, { type: 'chat:remove', chatId });
-  for (const [chatId, others] of groupsLeft) notify(others, { type: 'chat:upsert', chat: loadChat(chatId) });
-  notify(friends, { type: 'friends:update' });
-  disconnectUser(id);
-
+  await checkPassword(req.user.id, body(req).password);
+  await deleteAccount(req.user.id);
   clearAuthCookies(req, res);
   res.json({ ok: true });
+});
+
+/* ----------------------- email: verify / change ----------------------- */
+const localBase = (req) => (['localhost', '127.0.0.1'].includes(new URL(originOf(req)).hostname) ? originOf(req) : undefined);
+
+router.post('/me/verify/resend', async (req, res) => {
+  const user = q('SELECT id, username, email FROM users WHERE id = ?').get(req.user.id);
+  if (getState(user.id).emailVerified) return res.json({ ok: true, alreadyVerified: true });
+  enforceLimit(`verify-resend:${user.id}`, [5, 60 * 60 * 1000], 'You asked for many emails already. Wait a bit and check your spam folder.');
+  recordEvent(`verify-resend:${user.id}`);
+  await sendVerification(user, localBase(req));
+  res.json({ ok: true, email: user.email });
+});
+
+// Change email: needs the current password; the new address gets a confirmation link.
+// (Also used to fix a mistyped email before the account is verified.)
+router.post('/me/email', json, async (req, res) => {
+  const b = body(req);
+  const user = await checkPassword(req.user.id, b.password);
+  enforceLimit(`email-change:${user.id}`, [5, 60 * 60 * 1000], 'Too many email changes. Try again later.');
+  recordEvent(`email-change:${user.id}`);
+  await requestEmailChange(user, str(b.email), localBase(req));
+  res.json({ ok: true, pendingEmail: getState(user.id).pendingEmail });
+});
+
+router.delete('/me/email/pending', async (req, res) => {
+  await updateState(req.user.id, { pendingEmail: null });
+  res.json({ ok: true });
+});
+
+router.put('/me/email-prefs', json, async (req, res) => {
+  const st = await updateState(req.user.id, { emailOptOut: !!body(req).optOut });
+  res.json({ emailOptOut: st.emailOptOut });
 });
 
 /* ------------------------------ avatars --------------------------- */

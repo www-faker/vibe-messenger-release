@@ -1,5 +1,6 @@
 // Passwords, JWT, cookies, origin checks, rate limits and file-type sniffing.
 import crypto from 'node:crypto';
+import { getState } from './user-state.js';
 import { promisify } from 'node:util';
 import { q } from './db.js';
 import {
@@ -7,9 +8,10 @@ import {
 } from './config.js';
 
 export class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, code) {
     super(message);
     this.status = status;
+    if (code) this.code = code; // machine-readable reason for the browser, e.g. 'verify_email' or 'banned'
   }
 }
 
@@ -185,7 +187,8 @@ export function issueTokens(req, res, user, familyId = crypto.randomUUID()) {
   const names = cookieNames(req);
   res.append('Set-Cookie', cookie(req, names.access, access, '/', ACCESS_TTL_SEC));
   res.append('Set-Cookie', cookie(req, names.refresh, refresh, '/api/auth', REFRESH_TTL_MS / 1000));
-  res.json({ user: { id: user.id, username: user.username, email: user.email } });
+  const st = getState(user.id);
+  res.json({ user: { id: user.id, username: user.username, email: user.email, emailVerified: st.emailVerified, pendingEmail: st.pendingEmail } });
 }
 
 // Stateless identity check from the access JWT (no database lookup).
@@ -198,6 +201,19 @@ export function userFromRequest(req) {
 export function requireUser(req, res, next) {
   req.user = userFromRequest(req);
   if (!req.user) throw new HttpError(401, 'Not logged in');
+  next();
+}
+
+export const bannedMessage = (ban) => `This account was banned${ban.reason ? `: ${ban.reason}` : ''}.`;
+
+// Banned users can do nothing. Users who haven't confirmed their email yet can only see who they are,
+// resend the verification email, fix a mistyped email, log out or delete the account.
+const ALLOWED_UNVERIFIED = new Set(['GET /me', 'POST /me/verify/resend', 'POST /me/email', 'DELETE /me/email/pending', 'POST /me/delete']);
+export function requireActive(req, res, next) {
+  const st = getState(req.user.id);
+  if (st.banned) throw new HttpError(403, bannedMessage(st.banned), 'banned');
+  if (!st.emailVerified && !ALLOWED_UNVERIFIED.has(`${req.method} ${req.path}`))
+    throw new HttpError(403, 'Please confirm your email first. Check your inbox for the link.', 'verify_email');
   next();
 }
 
