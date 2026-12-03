@@ -69,7 +69,9 @@ New links need 2-3 minutes after a restart before they open.
 
 ANDROID APP
 -----------
-npm run apk            Builds dist/VibeMessenger.apk (copy it to your phone and install).
+npm run apk            Builds dist/VibeMessenger.apk. Then "npm run release" puts it online.
+Download link:         https://vibe-messenger.vibechat-app.workers.dev/download/VibeMessenger.apk
+                       (also in the messenger: login screen + Settings → Android app)
                        Only needed if the app itself changes; website changes show up in the app
                        right after "npm run release".
 Signing key: ~/.local/share/vibe-messenger/  ← BACK THIS UP. Without it phones can't install updates
