@@ -1,0 +1,62 @@
+VIBE MESSENGER - ALL COMMANDS
+=============================
+Run these in the project folder on your PC
+(/home/archuser/Desktop/vs code/Vibe coded messenger).
+Ctrl+C stops whatever is running in the terminal.
+
+
+PC (STAGE / TESTING)
+--------------------
+npm run online:dev     Test version + public test link (the 🧪 one on the link page).
+                       Restarts by itself when you edit code.
+npm run online         Same, without the auto-restart.
+npm run dev            Only on your PC (http://localhost:8787), no public link,
+                       restarts when you edit code.
+npm start              Only on your PC, no auto-restart.
+
+
+RELEASING TO THE PI
+-------------------
+git add -A && git commit -m "what you changed"
+                       Saves your changes (needed before releasing).
+npm run release        Sends the code to the Pi, updates and restarts it there.
+
+
+ADMIN CENTERS  (login: DjangoAdmin)
+-------------
+npm run pi-admin       Opens the PI's admin center (real users).
+                       Then open http://localhost:8789 in the browser.
+                       Keep it running; Ctrl+C closes it.
+http://localhost:8788  The PC's admin center (test users).
+                       Only works while the PC server is running.
+npm run admin-password Change the admin username/password, then restart the server.
+
+
+PI (RUN FROM YOUR PC)
+---------------------
+ssh vibepi                                             Terminal on the Pi (type "exit" to leave)
+ssh vibepi 'systemctl --user status vibe-messenger'    Is it running?
+ssh vibepi 'journalctl --user -u vibe-messenger -f'    Live log: errors + current link (Ctrl+C to stop)
+ssh vibepi 'systemctl --user restart vibe-messenger'   Restart the Pi server
+ssh vibepi 'systemctl --user stop vibe-messenger'      Stop it (link page says "offline")
+ssh vibepi 'systemctl --user start vibe-messenger'     Start it again
+ssh vibepi passwd                                      Change the Pi password
+
+
+LINKS
+-----
+Link page (current links):   https://github.com/www-faker/vibe-messenger-link
+New links need 2-3 minutes after a restart before they open.
+
+
+RARELY NEEDED
+-------------
+npm run setup-link        Link that never changes (needs a free Cloudflare account).
+npm run migrate:wrangler  One-time import from the very old Cloudflare version (not needed anymore).
+
+
+GOOD TO KNOW
+------------
+- The Pi starts the messenger by itself when it boots, and restarts it if it crashes.
+- Backups: backups/ folder (database before the wipe, old GitHub repos).
+- Settings and secrets: .env (never share or upload this file).
