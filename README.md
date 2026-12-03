@@ -105,6 +105,21 @@ npm run online:dev      # same, but the server restarts by itself when you edit 
 - Only your PC can change where the link points (it needs `LINK_SECRET` from `.env`).
 - The Worker lives in `redirect-worker/`.
 
+## Stage and release (Raspberry Pi)
+| | Repo | Runs on |
+|---|---|---|
+| **Stage** (testing) | `vibe-messenger-stage` (private, `origin`) | this PC: `npm run dev`, http://localhost:8787 |
+| **Release** | `vibe-messenger-release` (public, `release`) | the Raspberry Pi (`ssh vibepi`), online through Cloudflare |
+
+Work and test on the PC, commit, then:
+```bash
+npm run release        # pushes to stage + release, tags it, updates and restarts the Pi
+```
+On the Pi the messenger is the user service `vibe-messenger` (starts at boot, restarts if it crashes):
+`ssh vibepi 'systemctl --user status vibe-messenger'` · logs: `ssh vibepi 'journalctl --user -u vibe-messenger -f'`.
+The Pi updates the link on `vibe-messenger-link` with a deploy key that can only write to that repo.
+Admin center of the Pi: `ssh -N -L 8789:localhost:8789 vibepi`, then open http://localhost:8789.
+
 ## Admin center
 A separate page that only works **on the server PC**: http://localhost:8788 (it listens on `127.0.0.1` only and refuses anything coming through the tunnel).
 

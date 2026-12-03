@@ -10,7 +10,8 @@
     "online": "node --env-file-if-exists=.env scripts/online.js",
     "online:dev": "node --env-file-if-exists=.env scripts/online.js --dev",
     "setup-link": "node scripts/setup-link.js",
-    "admin-password": "node scripts/admin-password.js"
+    "admin-password": "node scripts/admin-password.js",
+    "release": "node scripts/release.js"
   },
   "dependencies": {
     "express": "^5.3.0",

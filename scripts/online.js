@@ -112,16 +112,55 @@ function linkBlock(url) {
     : `🔴 **Vibe Messenger is offline right now.** Check back later: the new link will appear here as soon as it's back.\n\n<sub>Updated automatically ${when}.</sub>`;
 }
 
+// On a server without the `gh` login (the Raspberry Pi), GITHUB_DEPLOY_KEY points to an SSH key that can
+// only write to the link repo. Then the README is updated with plain git in data/link-repo/.
+const DEPLOY_KEY = (process.env.GITHUB_DEPLOY_KEY || '').trim().replace(/^~(?=\/)/, process.env.HOME || '~');
+function git(args, cwd) {
+  return new Promise((resolve, reject) => {
+    const p = spawn('git', args, {
+      cwd,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, GIT_SSH_COMMAND: `ssh -i "${DEPLOY_KEY}" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new`, GIT_TERMINAL_PROMPT: '0' },
+    });
+    let err = '';
+    p.stderr.on('data', (d) => (err += d));
+    p.on('error', reject);
+    p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(err.trim() || `git exited with ${code}`))));
+  });
+}
+async function updateReadmeWithGit(url) {
+  const dir = path.join(process.env.DATA_DIR ? path.resolve(ROOT, process.env.DATA_DIR) : path.join(ROOT, 'data'), 'link-repo');
+  if (!fs.existsSync(path.join(dir, '.git'))) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    await git(['clone', '--depth', '1', `git@github.com:${GITHUB_REPO}.git`, dir], ROOT);
+  } else {
+    await git(['fetch', '--depth', '1', 'origin'], dir);
+    await git(['reset', '--hard', 'origin/HEAD'], dir);
+  }
+  const file = path.join(dir, 'README.md');
+  fs.writeFileSync(file, withLinkBlock(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '# Vibe Messenger\n', url));
+  await git(['add', 'README.md'], dir);
+  await git(['-c', 'user.name=Vibe Messenger', '-c', 'user.email=noreply@vibe-messenger.invalid', 'commit', '-q', '--allow-empty', '-m', url ? `🟢 Link: ${url}` : '🔴 Link: offline'], dir);
+  await git(['push', '-q', 'origin', 'HEAD'], dir);
+}
+function withLinkBlock(text, url) {
+  const block = `<!-- LINK:START -->\n${linkBlock(url)}\n<!-- LINK:END -->`;
+  return /<!-- LINK:START -->[\s\S]*?<!-- LINK:END -->/.test(text)
+    ? text.replace(/<!-- LINK:START -->[\s\S]*?<!-- LINK:END -->/, block)
+    : text.replace(/^(# .*\n)/, `$1\n${block}\n`);
+}
+
 let githubWarned = false;
 async function updateGithubReadme(url) {
   if (!GITHUB_REPO) return false;
   try {
+    if (DEPLOY_KEY) {
+      await updateReadmeWithGit(url);
+      return true;
+    }
     const file = JSON.parse(await gh(['api', `repos/${GITHUB_REPO}/contents/README.md`]));
     const text = Buffer.from(file.content, 'base64').toString('utf8');
-    const block = `<!-- LINK:START -->\n${linkBlock(url)}\n<!-- LINK:END -->`;
-    const updated = /<!-- LINK:START -->[\s\S]*?<!-- LINK:END -->/.test(text)
-      ? text.replace(/<!-- LINK:START -->[\s\S]*?<!-- LINK:END -->/, block)
-      : text.replace(/^(# .*\n)/, `$1\n${block}\n`);
+    const updated = withLinkBlock(text, url);
     await gh(['api', '-X', 'PUT', `repos/${GITHUB_REPO}/contents/README.md`, '--input', '-'], JSON.stringify({
       message: url ? `🟢 Link: ${url}` : '🔴 Link: offline',
       content: Buffer.from(updated).toString('base64'),
