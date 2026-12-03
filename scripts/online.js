@@ -79,7 +79,7 @@ async function updateLink(url) {
 }
 
 /* ------------------------- GitHub README link ------------------------- */
-// Changes only the lines between <!-- LINK:START --> and <!-- LINK:END --> in README.md, directly on
+// Changes only the lines between <!-- LINK:START --> and <!-- LINK:END --> (stage: STAGE:START/END) in README.md, directly on
 // GitHub (through the `gh` tool you logged in with). Your local code and unpushed work are not touched.
 const GITHUB_REPO = (() => {
   if (process.env.GITHUB_LINK === 'off') return '';
@@ -105,12 +105,22 @@ function gh(args, input) {
   });
 }
 
+// LINK_BLOCK=STAGE (the PC) writes its own section, so the release (Pi) link and the stage link live side by side.
+const BLOCK = (process.env.LINK_BLOCK || 'LINK').toUpperCase().replace(/[^A-Z]/g, '') || 'LINK';
+const IS_STAGE = BLOCK !== 'LINK';
+const START = `<!-- ${BLOCK}:START -->`;
+const END = `<!-- ${BLOCK}:END -->`;
 function linkBlock(url) {
   const when = new Date().toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+  if (IS_STAGE)
+    return url
+      ? `🧪 **Test version (stage, newest features, may break):** [${url.replace('https://', '')}](${url})\n\n<sub>Updated automatically ${when}.</sub>`
+      : `🧪 Test version (stage) is offline right now.\n\n<sub>Updated automatically ${when}.</sub>`;
   return url
     ? `🟢 **Vibe Messenger is online:** **[${url.replace('https://', '')}](${url})**\n\n<sub>Updated automatically ${when}. The address changes every time the server restarts, so always come here for the latest one.</sub>`
     : `🔴 **Vibe Messenger is offline right now.** Check back later: the new link will appear here as soon as it's back.\n\n<sub>Updated automatically ${when}.</sub>`;
 }
+const commitMessage = (url) => `${IS_STAGE ? '🧪 Stage' : url ? '🟢 Link' : '🔴 Link'}: ${url || 'offline'}`;
 
 // On a server without the `gh` login (the Raspberry Pi), GITHUB_DEPLOY_KEY points to an SSH key that can
 // only write to the link repo. Then the README is updated with plain git in data/link-repo/.
@@ -140,14 +150,21 @@ async function updateReadmeWithGit(url) {
   const file = path.join(dir, 'README.md');
   fs.writeFileSync(file, withLinkBlock(fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '# Vibe Messenger\n', url));
   await git(['add', 'README.md'], dir);
-  await git(['-c', 'user.name=Vibe Messenger', '-c', 'user.email=noreply@vibe-messenger.invalid', 'commit', '-q', '--allow-empty', '-m', url ? `🟢 Link: ${url}` : '🔴 Link: offline'], dir);
+  await git(['-c', 'user.name=Vibe Messenger', '-c', 'user.email=noreply@vibe-messenger.invalid', 'commit', '-q', '--allow-empty', '-m', commitMessage(url)], dir);
   await git(['push', '-q', 'origin', 'HEAD'], dir);
 }
 function withLinkBlock(text, url) {
-  const block = `<!-- LINK:START -->\n${linkBlock(url)}\n<!-- LINK:END -->`;
-  return /<!-- LINK:START -->[\s\S]*?<!-- LINK:END -->/.test(text)
-    ? text.replace(/<!-- LINK:START -->[\s\S]*?<!-- LINK:END -->/, block)
-    : text.replace(/^(# .*\n)/, `$1\n${block}\n`);
+  const block = `${START}\n${linkBlock(url)}\n${END}`;
+  const i = text.indexOf(START);
+  const j = text.indexOf(END);
+  if (i >= 0 && j > i) return text.slice(0, i) + block + text.slice(j + END.length);
+  // New section: the stage link goes right under the release link, the release link under the title.
+  const after = IS_STAGE ? text.indexOf('<!-- LINK:END -->') : -1;
+  if (after >= 0) {
+    const k = after + '<!-- LINK:END -->'.length;
+    return `${text.slice(0, k)}\n\n${block}${text.slice(k)}`;
+  }
+  return /^# .*\n/.test(text) ? text.replace(/^(# .*\n)/, `$1\n${block}\n`) : `${block}\n\n${text}`;
 }
 
 let githubWarned = false;
@@ -155,19 +172,23 @@ async function updateGithubReadme(url) {
   if (!GITHUB_REPO) return false;
   try {
     if (DEPLOY_KEY) {
-      await updateReadmeWithGit(url);
+      // The PC (stage) may have changed the README at the same moment: then try once more.
+      await updateReadmeWithGit(url).catch(async () => {
+        await sleep(3000);
+        await updateReadmeWithGit(url);
+      });
       return true;
     }
     const file = JSON.parse(await gh(['api', `repos/${GITHUB_REPO}/contents/README.md`]));
     const text = Buffer.from(file.content, 'base64').toString('utf8');
     const updated = withLinkBlock(text, url);
     await gh(['api', '-X', 'PUT', `repos/${GITHUB_REPO}/contents/README.md`, '--input', '-'], JSON.stringify({
-      message: url ? `🟢 Link: ${url}` : '🔴 Link: offline',
+      message: commitMessage(url),
       content: Buffer.from(updated).toString('base64'),
       sha: file.sha,
     }));
     // The "Website" field in the repo's sidebar (no commit needed).
-    await gh(['api', '-X', 'PATCH', `repos/${GITHUB_REPO}`, '-f', `homepage=${url || ''}`]).catch(() => {});
+    if (!IS_STAGE) await gh(['api', '-X', 'PATCH', `repos/${GITHUB_REPO}`, '-f', `homepage=${url || ''}`]).catch(() => {});
     return true;
   } catch (err) {
     if (!githubWarned) {

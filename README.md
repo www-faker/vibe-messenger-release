@@ -108,7 +108,7 @@ npm run online:dev      # same, but the server restarts by itself when you edit 
 ## Stage and release (Raspberry Pi)
 | | Repo | Runs on |
 |---|---|---|
-| **Stage** (testing) | `vibe-messenger-stage` (private, `origin`) | this PC: `npm run dev`, http://localhost:8787 |
+| **Stage** (testing) | `vibe-messenger-stage` (private, `origin`) | this PC: `npm run online:dev` (test link) or `npm run dev` (only this PC) |
 | **Release** | `vibe-messenger-release` (public, `release`) | the Raspberry Pi (`ssh vibepi`), online through Cloudflare |
 
 Work and test on the PC, commit, then:
@@ -117,7 +117,7 @@ npm run release        # pushes to stage + release, tags it, updates and restart
 ```
 On the Pi the messenger is the user service `vibe-messenger` (file: `deploy/vibe-messenger.service`, in `~/.config/systemd/user/`) (starts at boot, restarts if it crashes):
 `ssh vibepi 'systemctl --user status vibe-messenger'` · logs: `ssh vibepi 'journalctl --user -u vibe-messenger -f'`.
-The Pi updates the link on `vibe-messenger-link` with a deploy key that can only write to that repo.
+Both links are on `vibe-messenger-link`: the Pi writes the main one (with a deploy key that can only write to that repo), the PC writes the "test version" one (`LINK_BLOCK=STAGE` in its `.env`).
 Admin center of the Pi: `ssh -N -L 8789:localhost:8789 vibepi`, then open http://localhost:8789.
 
 ## Admin center
