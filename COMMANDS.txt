@@ -19,7 +19,9 @@ RELEASING TO THE PI
 -------------------
 git add -A && git commit -m "what you changed"
                        Saves your changes (needed before releasing).
-npm run release        Sends the code to the Pi, updates and restarts it there.
+npm run release        Sends the code to the Pi, updates and restarts it there,
+                       and updates the code in the stage + release repos.
+                       (Don't use "git push": the repos are updated automatically.)
 
 
 ADMIN CENTERS  (login: DjangoAdmin)
@@ -43,9 +45,11 @@ ssh vibepi 'systemctl --user start vibe-messenger'     Start it again
 ssh vibepi passwd                                      Change the Pi password
 
 
-LINKS
+LINKS (each shows its current link at the top)
 -----
-Link page (current links):   https://github.com/www-faker/vibe-messenger-link
+Release (Pi, real users):   https://github.com/www-faker/vibe-messenger-release
+Stage (PC, testing):        https://github.com/www-faker/vibe-messenger-stage   (private)
+Both links on one page:     https://github.com/www-faker/vibe-messenger-link
 New links need 2-3 minutes after a restart before they open.
 
 
