@@ -378,6 +378,14 @@ function resetToAuth() {
 }
 
 async function startApp(user) {
+  // The login answer only has the basics: load the whole account (pins, about me, photo…) like a page reload does.
+  if (user.emailVerified !== false && !('pinnedChats' in user)) {
+    try {
+      user = (await api('/me')).user;
+    } catch {
+      /* keep the basics */
+    }
+  }
   state.me = user;
   lastRefresh = Date.now();
   if (user.emailVerified === false) return showVerifyGate();
@@ -1883,7 +1891,6 @@ async function checkVerified(manual) {
     if (manual === true) $('#gate-error').textContent = err.message;
   }
 }
-$('#gate-check').addEventListener('click', () => checkVerified(true));
 $('#gate-resend').addEventListener('click', async (e) => {
   e.currentTarget.disabled = true;
   try {

@@ -175,7 +175,9 @@ code { background: var(--panel-2); border-radius: 6px; padding: 1px 6px; font-si
 .review { border: 1px solid rgba(127, 140, 170, 0.25); border-radius: 12px; padding: 12px 14px; }
 .review-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .review-head .spacer { flex: 1; }
-.review-stars { color: #f5b301; font-size: 18px; letter-spacing: 1px; white-space: nowrap; }
+.review-stars { font-size: 24px; line-height: 1; white-space: nowrap; }
+.review-stars .on { color: #f5b301; }
+.review-stars .off { color: rgba(127, 140, 170, 0.35); }
 .review-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 4px; }
 .review .foot { display: flex; justify-content: flex-end; }
 .muted.small { font-size: 13px; }

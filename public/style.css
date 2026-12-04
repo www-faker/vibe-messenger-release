@@ -653,3 +653,9 @@ label textarea { margin-top: 6px; color: var(--text); font-weight: 400; font-siz
 
 /* ---------- Pinned chats ---------- */
 .chat-item .pin { font-size: 11px; margin-right: 4px; }
+
+/* Verify-email screen: it notices the confirmation by itself */
+.gate-waiting { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 4px 0 10px; text-align: center; }
+.spinner { width: 14px; height: 14px; flex: none; border: 2px solid var(--border); border-top-color: var(--primary); border-radius: 50%; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }

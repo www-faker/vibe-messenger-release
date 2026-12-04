@@ -627,6 +627,9 @@ async function filesPage(main) {
 
 /* -------------------------- user experience -------------------------- */
 const stars = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
+// Big gold stars, the missing ones in gray (easier to read than ★☆ text).
+const starRow = (n) => el('span', { class: 'review-stars', title: `${n} of 5 stars`, 'aria-label': `${n} of 5 stars` },
+  ...[1, 2, 3, 4, 5].map((i) => el('span', { class: i <= n ? 'on' : 'off', text: '★' })));
 let reviewFilter = 0; // 0 = all, 1–5 = that many stars
 async function experiencePage(main) {
   const { stats, reviews, feedback } = await api('/reviews');
@@ -637,7 +640,7 @@ async function experiencePage(main) {
   };
   const reviewCard = (r) => el('div', { class: 'review' },
     el('div', { class: 'review-head' },
-      el('span', { class: `review-stars r${r.rating}`, text: stars(r.rating), title: `${r.rating} of 5` }),
+      starRow(r.rating),
       r.exists ? el('a', { href: `#/users/${r.userId}`, text: r.username }) : el('span', { class: 'muted', text: `${r.username} (deleted)` }),
       el('span', { class: 'spacer' }),
       el('span', { class: 'muted small', text: `${r.source === 'app' ? 'from Settings' : 'from email'} · ${fmtDate(r.updatedAt)}` })),
