@@ -10,7 +10,7 @@ import { LIMITS, AVATAR_SIZE, MAX_AVATAR_BYTES, MEDIA_MARK, MAX_ABOUT, MAX_PINNE
 import { memberIds, friendIdSet, loadChat, relatedUserIds, parseContent, areFriends, requireMember } from '../chat-data.js';
 import { avatarPath, backgroundPath, removeQuietly, writeFileAtomic } from '../files.js';
 import { getState, updateState } from '../user-state.js';
-import { deleteAccount, requestEmailChange } from '../account-actions.js';
+import { deleteAccount, requestEmailChange, sendVerification } from '../account-actions.js';
 import { validPushToken, addPushToken, removePushToken } from '../push.js';
 import { reviewLink, reviewOf } from '../reviews.js';
 import { notify, disconnectUser } from '../realtime.js';
