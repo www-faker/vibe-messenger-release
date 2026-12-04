@@ -659,3 +659,14 @@ label textarea { margin-top: 6px; color: var(--text); font-weight: 400; font-siz
 .spinner { width: 14px; height: 14px; flex: none; border: 2px solid var(--border); border-top-color: var(--primary); border-radius: 50%; animation: spin 0.9s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+/* "A new version came out" (Android app only) */
+.update-bar {
+  position: fixed; z-index: 50; top: 10px; left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: calc(100% - 20px);
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: center;
+  padding: 10px 14px; border-radius: 14px; background: var(--bg); color: var(--text);
+  border: 1px solid var(--border); box-shadow: 0 8px 28px rgba(5, 15, 40, 0.28); font-weight: 600; font-size: 14px;
+}
+.update-bar .btn { text-decoration: none; }
+.update-bar.hidden { display: none; }

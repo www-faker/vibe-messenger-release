@@ -7,7 +7,7 @@ import express from 'express';
 import helmet from 'helmet';
 import { PORT, HOST, ROOT, DATA_DIR, PUBLIC_URL, MAIL_READY } from './src/config.js';
 import { DB_FILE } from './src/db.js';
-import { HttpError, originAllowed, requireUser, requireActive } from './src/security.js';
+import { HttpError, originAllowed, originOf, requireUser, requireActive } from './src/security.js';
 import { startAutoEmails } from './src/auto-emails.js';
 import { PUSH_READY, pushProject } from './src/push.js';
 import reviewRoutes from './src/routes/reviews.js';
@@ -78,6 +78,22 @@ app.get('/download/VibeMessenger.apk', (req, res) => {
   if (!fs.existsSync(APK_FILE)) return res.status(404).type('text').send('The Android app is not available on this server yet.');
   res.set({ 'Content-Type': 'application/vnd.android.package-archive', 'Cache-Control': 'no-cache' });
   res.download(APK_FILE, 'VibeMessenger.apk');
+});
+
+// Newest Android app version: the app shows "A new version came out" when it's older.
+// downloadUrl is plain http on purpose: the app hands non-https links to the phone's browser, which can download files.
+const APP_VERSION_FILE = path.join(ROOT, 'dist', 'app-version.json');
+app.get('/download/app-version.json', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  let v;
+  try {
+    v = JSON.parse(fs.readFileSync(APP_VERSION_FILE, 'utf8'));
+  } catch {
+    return res.status(404).json({ error: 'No app version yet' });
+  }
+  if (!fs.existsSync(APK_FILE)) return res.status(404).json({ error: 'No app yet' });
+  const base = (PUBLIC_URL || originOf(req)).replace(/^https:/, 'http:');
+  res.json({ versionCode: Number(v.versionCode) || 0, versionName: String(v.versionName || ''), downloadUrl: `${base}/download/VibeMessenger.apk` });
 });
 
 // The website itself (HTML/CSS/JS)

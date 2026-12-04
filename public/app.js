@@ -2043,6 +2043,32 @@ async function forgetAndroidPush() {
   pushTokenSent = null;
 }
 
+/* ===================== Android app: "A new version came out" ===================== */
+// The app adds "VibeMessengerAndroid/<name>" (and, since this feature, "VibeMessengerCode/<number>") to its user agent.
+const appUa = navigator.userAgent.match(/VibeMessengerAndroid\/(\S+)(?:.*VibeMessengerCode\/(\d+))?/);
+let updateDismissed = false;
+async function checkAppUpdate() {
+  if (!appUa || updateDismissed) return;
+  try {
+    const res = await fetch('/download/app-version.json', { cache: 'no-store' });
+    if (!res.ok) return;
+    const latest = await res.json();
+    const myCode = Number(appUa[2]) || 0;
+    // Older apps don't send their number: compare the version names instead.
+    const outdated = myCode ? myCode < latest.versionCode : appUa[1] !== latest.versionName;
+    $('#update-link').href = latest.downloadUrl;
+    $('#update-bar').classList.toggle('hidden', !outdated);
+  } catch {
+    /* offline: try again later */
+  }
+}
+$('#update-later').addEventListener('click', () => {
+  updateDismissed = true; // until the app is opened again
+  $('#update-bar').classList.add('hidden');
+});
+checkAppUpdate();
+document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && checkAppUpdate());
+
 /* ===================== Android app download ===================== */
 // Shown when the server has the app, except inside the app itself and on iPhones/iPads.
 (function offerAndroidApp() {

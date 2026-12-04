@@ -41,4 +41,6 @@ mkdir -p "$ROOT/dist"
 cp "$ROOT/android/app/build/outputs/apk/release/app-release.apk" "$ROOT/dist/VibeMessenger.apk"
 BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
 "$BT/apksigner" verify "$ROOT/dist/VibeMessenger.apk"
+# The server tells older apps "a new version came out" by comparing with this.
+printf '{"versionCode":%s,"versionName":"%s","builtAt":%s}\n' "$VERSION_CODE" "$VERSION_NAME" "$(date +%s)000" > "$ROOT/dist/app-version.json"
 echo "✓ Built dist/VibeMessenger.apk ($(du -h "$ROOT/dist/VibeMessenger.apk" | cut -f1), version $VERSION_NAME)"

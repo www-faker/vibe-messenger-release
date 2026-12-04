@@ -157,12 +157,15 @@ public class MainActivity extends Activity {
         s.setAllowFileAccess(false);
         s.setAllowContentAccess(false);
         s.setMediaPlaybackRequiresUserGesture(true);
-        s.setUserAgentString(s.getUserAgentString() + " VibeMessengerAndroid/" + appVersion());
+        s.setUserAgentString(s.getUserAgentString() + " VibeMessengerAndroid/" + appVersion() + " VibeMessengerCode/" + appVersionCode());
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(web, false);
         web.setBackgroundColor(NAVY);
         web.addJavascriptInterface(new Bridge(), "VibeAndroid");
+
+        // A WebView can't save files: downloads (like an app update) open in the phone's browser.
+        web.setDownloadListener((url, userAgent, contentDisposition, mimeType, length) -> openInBrowser(Uri.parse(url)));
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -337,6 +340,15 @@ public class MainActivity extends Activity {
         root.removeAllViews();
         web.destroy();
         super.onDestroy();
+    }
+
+    private long appVersionCode() {
+        try {
+            android.content.pm.PackageInfo p = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return Build.VERSION.SDK_INT >= 28 ? p.getLongVersionCode() : p.versionCode;
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     private String appVersion() {

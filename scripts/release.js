@@ -62,6 +62,12 @@ if (!process.argv.includes('--no-pi') && fs.existsSync(APK)) {
   execFileSync(c, [...a, PI_HOST, `mkdir -p ~/${PI_DIR}/dist && cat > ~/${PI_DIR}/dist/.apk.tmp && mv ~/${PI_DIR}/dist/.apk.tmp ~/${PI_DIR}/dist/VibeMessenger.apk`], {
     input: fs.readFileSync(APK), stdio: ['pipe', 'inherit', 'inherit'],
   });
+  // Copied after the APK: phones are only told to update once the new app can be downloaded.
+  const VERSION = path.join(ROOT, 'dist', 'app-version.json');
+  if (fs.existsSync(VERSION))
+    execFileSync(c, [...a, PI_HOST, `cat > ~/${PI_DIR}/dist/.version.tmp && mv ~/${PI_DIR}/dist/.version.tmp ~/${PI_DIR}/dist/app-version.json`], {
+      input: fs.readFileSync(VERSION), stdio: ['pipe', 'inherit', 'inherit'],
+    });
 }
 
 if (!process.argv.includes('--no-pi')) {
