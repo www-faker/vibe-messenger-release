@@ -670,3 +670,6 @@ label textarea { margin-top: 6px; color: var(--text); font-weight: 400; font-siz
 }
 .update-bar .btn { text-decoration: none; }
 .update-bar.hidden { display: none; }
+.update-bar > span { flex: 1 1 100%; text-align: center; }
+.update-bar .text-link { width: auto; margin: 0; padding: 6px 10px; display: inline-block; }
+@media (min-width: 600px) { .update-bar > span { flex: 0 1 auto; } }
