@@ -6,12 +6,13 @@ import {
   HttpError, str, now, toId, enforceLimit, recordEvent, checkPassword, hashPassword, verifyPassword,
   validatePassword, issueTokens, clearAuthCookies, sniffType, jpegSize, originOf,
 } from '../security.js';
-import { LIMITS, AVATAR_SIZE, MAX_AVATAR_BYTES, MEDIA_MARK, MAX_ABOUT } from '../config.js';
-import { memberIds, friendIdSet, loadChat, relatedUserIds, parseContent, areFriends } from '../chat-data.js';
+import { LIMITS, AVATAR_SIZE, MAX_AVATAR_BYTES, MEDIA_MARK, MAX_ABOUT, MAX_PINNED } from '../config.js';
+import { memberIds, friendIdSet, loadChat, relatedUserIds, parseContent, areFriends, requireMember } from '../chat-data.js';
 import { avatarPath, removeQuietly, writeFileAtomic } from '../files.js';
 import { getState, updateState } from '../user-state.js';
 import { deleteAccount, requestEmailChange } from '../account-actions.js';
 import { validPushToken, addPushToken, removePushToken } from '../push.js';
+import { reviewLink, reviewOf } from '../reviews.js';
 import { notify, disconnectUser } from '../realtime.js';
 
 const router = express.Router();
@@ -26,6 +27,7 @@ router.get('/me', async (req, res) => {
     user: {
       ...user, about: st.about, emailVerified: st.emailVerified, pendingEmail: st.pendingEmail, emailOptOut: st.emailOptOut,
       hasAvatar: fs.existsSync(avatarPath(user.id)), // a photo they uploaded (not the generated initial)
+      pinnedChats: st.pinnedChats || [],
     },
   });
 });
@@ -133,6 +135,32 @@ router.delete('/me/push', json, async (req, res) => {
   const token = body(req).token;
   if (validPushToken(token)) await removePushToken(req.user.id, token);
   res.json({ ok: true });
+});
+
+// Pin / unpin a chat for yourself (only you see your pins). The newest pin goes to the top.
+router.put('/me/pins/:chatId', json, async (req, res) => {
+  const chatId = toId(req.params.chatId);
+  const pinned = body(req).pinned === true;
+  const me = req.user.id;
+  if (pinned) {
+    const chat = requireMember(chatId, me);
+    if (typeof chat.dm_key === 'string' && chat.dm_key.startsWith('self:')) throw new HttpError(400, 'Your private chat is always at the top');
+  }
+  const st = await updateState(me, (cur) => {
+    // Forget pins of chats you're no longer in.
+    const mine = new Set(q('SELECT chat_id FROM chat_members WHERE user_id = ?').all(me).map((r) => r.chat_id));
+    const list = (cur.pinnedChats || []).filter((id) => id !== chatId && mine.has(id));
+    if (pinned && list.length >= MAX_PINNED) throw new HttpError(400, `You can pin up to ${MAX_PINNED} chats. Unpin one first.`);
+    return { pinnedChats: pinned ? [chatId, ...list] : list };
+  });
+  notify([me], { type: 'pins:update', pinnedChats: st.pinnedChats }); // your other devices
+  res.json({ pinnedChats: st.pinnedChats });
+});
+
+// Settings → "Rate the app": a review link for yourself (same page as the one in the feedback email).
+router.get('/me/review-link', (req, res) => {
+  const url = new URL(reviewLink(req.user.id, originOf(req)));
+  res.json({ url: url.pathname + url.search, reviewed: !!reviewOf(req.user.id) });
 });
 
 router.put('/me/email-prefs', json, async (req, res) => {

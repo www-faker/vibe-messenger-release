@@ -13,7 +13,7 @@ export const PUBLIC_URL = (process.env.PUBLIC_URL || '').trim().replace(/\/+$/, 
 export const DIRS = {
   uploads: path.join(DATA_DIR, 'uploads'), // photos & videos: uploads/<chatId>/<id>.<ext>
   avatars: path.join(DATA_DIR, 'avatars'), // profile photos: avatars/<userId>.jpg
-  notes: path.join(DATA_DIR, 'notes'), // private notes: notes/<userId>.json
+  notes: path.join(DATA_DIR, 'notes'), // old private notes (feature removed; files are deleted with the account)
   profiles: path.join(DATA_DIR, 'profiles'), // "About me" text: profiles/<userId>.json
   tmp: path.join(DATA_DIR, 'tmp'), // uploads in progress
   admin: path.join(DATA_DIR, 'admin'), // admin center: email templates, automatic email settings, email log
@@ -69,10 +69,8 @@ export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
 export const AVATAR_SIZE = 125;
 export const MAX_AVATAR_BYTES = 200 * 1024;
-export const MAX_NOTES = 500;
+export const MAX_PINNED = 10; // pinned chats per user
 export const MAX_ABOUT = 300; // characters in "About me"
-export const MAX_NOTE_TITLE = 100;
-export const MAX_NOTE_BODY = 20_000;
 export const MEDIA_MARK = '[[vm-media]]';
 export const USERNAME_RE = /^[a-zA-Z0-9_]{3,20}$/;
 export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;

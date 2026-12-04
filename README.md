@@ -7,7 +7,7 @@
 <!-- STAGE:END -->
 
 A real-time messenger: **Node.js + Express** server, plain **HTML, CSS and JavaScript** frontend.
-Everything (accounts, messages, photos, videos, profile photos, notes) is saved on the disk of the computer running the server.
+Everything (accounts, messages, photos, videos, profile photos, reviews) is saved on the disk of the computer running the server.
 
 ## Features
 - Sign up with **email + username + password**; log in with either email or username
@@ -16,7 +16,8 @@ Everything (accounts, messages, photos, videos, profile photos, notes) is saved 
 - **Photos & videos**: 📎 button, paste or drag & drop (10 MB photos, 25 MB videos; big photos shrink automatically)
 - **Profile photos**: cropped and scaled to 125×125 px automatically, updated live for everyone
 - **Private chat**: a chat with only yourself, pinned at the top
-- **Private notes** (Notes tab), only visible to you, saved automatically
+- **Pin chats** to the top (⋮ menu in a chat, or right-click / long-press it in the list), up to 10
+- **Rate the app** (Settings, or the button in the "Do you enjoy the app?" email); reviews show in the admin center under ⭐ User experience
 - **Settings**: change photo, theme, change password (needs the old one), log out, delete account
 - **Email confirmation**: new accounts get a link by email and can use the app after opening it
 - **Change email** (needs your password + a link sent to the new address; the old address is told)
@@ -41,12 +42,12 @@ Everything is in the **`data/`** folder next to `server.js`:
 | Accounts, friends, chats, messages | `data/messenger.db` (SQLite) |
 | Photos & videos | `data/uploads/<chat id>/` |
 | Profile photos | `data/avatars/<user id>.jpg` |
-| Private notes | `data/notes/<user id>.json` |
+| App reviews | `data/admin/reviews.json` |
 | "About me", email confirmed, ban, email settings | `data/profiles/<user id>.json` |
 | Admin center: email templates, automatic-email settings, email log | `data/admin/` |
 | Login-token secret (if not set in `.env`) | `data/jwt-secret.key` |
 
-**Back up = copy the `data/` folder** (ideally while the server is stopped). Nothing in `data/` is reachable from the internet except through the app's own checks: people can only open photos of chats they're in, notes only by their owner.
+**Back up = copy the `data/` folder** (ideally while the server is stopped). Nothing in `data/` is reachable from the internet except through the app's own checks: people can only open photos of chats they're in.
 
 ## Put it online with Cloudflare Tunnel (free)
 The server runs on your PC; Cloudflare gives it a public HTTPS address, hides your home IP and blocks attacks. Your PC has to stay on for the app to be reachable.
@@ -199,7 +200,7 @@ When the server starts it says `Email: connected ✓` if the login works.
 | Password reset | Signed link, 30 minutes, works once; same answer whether or not the email exists; links always use `PUBLIC_URL` (can't be redirected); logs out other sessions |
 | Email confirmation | Signed link (24 h) tied to the current address; the app is locked until it's confirmed. Email changes need the password + a link to the new address. |
 | Admin center | Separate server on `127.0.0.1` only, Host/Origin checks, hashed password, lockout after 5 wrong logins, 8-hour session |
-| Delete account | Needs your password; removes profile, messages, files, notes, friendships and sessions |
+| Delete account | Needs your password; removes profile, messages, files, review, friendships and sessions |
 | Network | Listens only on `127.0.0.1` by default; Cloudflare Tunnel adds HTTPS + DDoS protection |
 
 Messages are not end-to-end encrypted: whoever controls the server PC can read the database.
@@ -212,9 +213,10 @@ src/db.js              SQLite (data/messenger.db)
 src/security.js        passwords, JWT, cookies, rate limits, file checks
 src/realtime.js        WebSockets (live updates)
 src/mailer.js          reset emails (nodemailer / SMTP)
-src/files.js           photos, videos, avatars, notes on disk
+src/files.js           photos, videos, avatars on disk
+src/reviews.js         app reviews ("Rate the app")
 src/chat-data.js       shared chat/message helpers
-src/routes/*.js        API: auth, account, social (friends + chats), messages, notes
+src/routes/*.js        API: auth, account, social (friends + chats), messages, reviews
 src/user-state.js      per-user flags (verified, banned, About me…) in data/profiles/
 src/account-actions.js shared account actions (used by the app and the admin center)
 src/auto-emails.js     email templates, welcome / feedback emails, email log

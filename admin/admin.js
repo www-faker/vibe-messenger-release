@@ -141,6 +141,7 @@ async function route() {
     else if (page === 'users') await usersPage(main);
     else if (page === 'emails') await emailsPage(main, id);
     else if (page === 'files') await filesPage(main);
+    else if (page === 'experience') await experiencePage(main);
     else await dashboardPage(main);
   } catch (err) {
     main.replaceChildren(el('p', { class: 'error', text: err.message }));
@@ -168,6 +169,7 @@ async function dashboardPage(main) {
       stat(s.messagesToday, 'Messages today'),
       stat(s.mediaFiles, `Photos & videos (${fmtSize(s.mediaBytes)})`),
       stat(s.emailsSent24h, 'Emails sent (24 h)'),
+      stat(s.reviews.count ? `${s.reviews.average} ★` : '–', `App rating (${s.reviews.count} review${s.reviews.count === 1 ? '' : 's'})`),
     ),
     el('div', { class: 'card' },
       el('h3', { text: 'Email' }),
@@ -305,7 +307,7 @@ async function userPage(main, id) {
     u.about ? act('Clear "About me"', () => confirmBox('Clear "About me"?', 'Their About me text is deleted.', 'Clear', post('/clear-about', null, 'About me cleared'))) : null,
     act('🗑 Delete user', () => modal({
       title: `Delete ${u.username}?`,
-      body: [el('p', { text: 'This deletes the account, their direct chats, messages, photos, notes and profile. Groups they are in keep going without them. This cannot be undone.' }),
+      body: [el('p', { text: 'This deletes the account, their direct chats, messages, photos and profile. Groups they are in keep going without them. This cannot be undone.' }),
         el('label', {}, `Type ${u.username} to confirm`, el('input', { name: 'confirm', autocomplete: 'off', required: true }))],
       ok: 'Delete forever', danger: true,
       run: async (f) => {
@@ -336,8 +338,9 @@ async function userPage(main, id) {
           ...[['User ID', String(u.id)], ['Joined', fmtDate(u.createdAt)], ['Last seen', `${ago(u.lastSeenAt)}${u.lastSeenAt ? ` (${fmtDate(u.lastSeenAt)})` : ''}`],
             ['Email verified', u.verified ? fmtDate(u.verifiedAt) : 'not yet'], ['Logged in on', `${u.sessions} device${u.sessions === 1 ? '' : 's'}`],
             ['Messages sent', String(d.stats.messages)], ['Photos & videos', `${d.stats.mediaFiles} (${fmtSize(d.stats.mediaBytes)})`],
-            ['Private notes', `${d.stats.notes} (content is private)`], ['Welcome email', u.welcomeSentAt ? fmtDate(u.welcomeSentAt) : 'not sent'],
+            ['Welcome email', u.welcomeSentAt ? fmtDate(u.welcomeSentAt) : 'not sent'],
             ['Feedback email', u.feedbackSentAt ? fmtDate(u.feedbackSentAt) : 'not sent'],
+            ['App review', d.review ? `${stars(d.review.rating)} ${d.review.text ? `“${d.review.text.slice(0, 120)}${d.review.text.length > 120 ? '…' : ''}”` : '(no comment)'}` : 'none yet'],
           ].flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]))),
       el('div', { class: 'card' }, el('h3', { text: 'About me' }),
         u.about ? el('p', { class: 'about', text: u.about }) : el('p', { class: 'muted', text: 'Nothing written yet.' }),
@@ -618,6 +621,50 @@ async function filesPage(main) {
               reload();
             }) })))))
         : el('p', { class: 'muted', text: 'No profile photos.' })),
+  );
+  render();
+}
+
+/* -------------------------- user experience -------------------------- */
+const stars = (n) => '★'.repeat(n) + '☆'.repeat(5 - n);
+let reviewFilter = 0; // 0 = all, 1–5 = that many stars
+async function experiencePage(main) {
+  const { stats, reviews, feedback } = await api('/reviews');
+  const list = el('div', { class: 'reviews' });
+  const render = () => {
+    const shown = reviews.filter((r) => !reviewFilter || r.rating === reviewFilter);
+    list.replaceChildren(...(shown.length ? shown.map(reviewCard) : [el('p', { class: 'muted', text: reviews.length ? 'No reviews with this rating.' : 'No reviews yet.' })]));
+  };
+  const reviewCard = (r) => el('div', { class: 'review' },
+    el('div', { class: 'review-head' },
+      el('span', { class: `review-stars r${r.rating}`, text: stars(r.rating), title: `${r.rating} of 5` }),
+      r.exists ? el('a', { href: `#/users/${r.userId}`, text: r.username }) : el('span', { class: 'muted', text: `${r.username} (deleted)` }),
+      el('span', { class: 'spacer' }),
+      el('span', { class: 'muted small', text: `${r.source === 'app' ? 'from Settings' : 'from email'} · ${fmtDate(r.updatedAt)}` })),
+    r.text ? el('p', { class: 'review-text', text: r.text }) : el('p', { class: 'muted', text: 'No comment, just stars.' }),
+    el('div', { class: 'foot' }, el('button', { class: 'btn ghost small danger-text', text: 'Delete', onclick: () => confirmBox('Delete this review?', `${r.username}'s review is removed. They can write a new one.`, 'Delete', async () => {
+      await api(`/reviews/${r.userId}`, { method: 'DELETE' });
+      toast('Review deleted');
+      reload();
+    }) })));
+  const max = Math.max(1, ...stats.stars);
+  const bars = el('div', { class: 'star-bars' }, ...[5, 4, 3, 2, 1].map((n) => el('button', {
+    class: `star-bar${reviewFilter === n ? ' active' : ''}`, title: `Show only ${n}-star reviews`,
+    onclick: (e) => {
+      reviewFilter = reviewFilter === n ? 0 : n;
+      $$('.star-bar', bars).forEach((b) => b.classList.remove('active'));
+      if (reviewFilter) e.currentTarget.classList.add('active');
+      render();
+    },
+  }, el('span', { class: 'lbl', text: `${n} ★` }), el('span', { class: 'track' }, el('span', { class: 'fill', style: `width:${(stats.stars[n - 1] / max) * 100}%` })), el('span', { class: 'cnt', text: String(stats.stars[n - 1]) }))));
+  main.replaceChildren(
+    el('div', { class: 'page-head' }, el('h2', { text: 'User experience' }), el('span', { class: 'muted', text: 'Reviews from the "Do you enjoy the app?" email and from Settings → Rate the app' })),
+    el('div', { class: 'grid stats' },
+      el('div', { class: 'stat' }, el('div', { class: 'n', text: stats.count ? `${stats.average} ★` : '–' }), el('div', { class: 'l', text: 'Average rating' })),
+      el('div', { class: 'stat' }, el('div', { class: 'n', text: String(stats.count) }), el('div', { class: 'l', text: 'Reviews' })),
+      el('div', { class: `stat ${feedback.enabled ? '' : 'warn'}` }, el('div', { class: 'n', text: feedback.enabled ? 'On' : 'Off' }), el('div', { class: 'l' }, 'Feedback email ', el('a', { href: '#/emails', text: '(change)' })))),
+    el('div', { class: 'card' }, el('h3', { text: 'Ratings' }), bars, el('p', { class: 'muted small', text: 'Click a row to show only those reviews.' })),
+    el('div', { class: 'card' }, el('h3', { text: 'Reviews' }), list),
   );
   render();
 }

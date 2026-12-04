@@ -10,6 +10,7 @@ import { DB_FILE } from './src/db.js';
 import { HttpError, originAllowed, requireUser, requireActive } from './src/security.js';
 import { startAutoEmails } from './src/auto-emails.js';
 import { PUSH_READY, pushProject } from './src/push.js';
+import reviewRoutes from './src/routes/reviews.js';
 import { startAdmin } from './src/admin/server.js';
 import { attachRealtime } from './src/realtime.js';
 import { verifyMailer, mailProvider } from './src/mailer.js';
@@ -17,7 +18,6 @@ import authRoutes from './src/routes/auth.js';
 import accountRoutes from './src/routes/account.js';
 import socialRoutes from './src/routes/social.js';
 import messageRoutes from './src/routes/messages.js';
-import noteRoutes from './src/routes/notes.js';
 import groupRoutes from './src/routes/groups.js';
 
 const app = express();
@@ -66,7 +66,7 @@ app.use('/api', (req, res, next) => {
 });
 
 app.use('/api/auth', authRoutes);
-app.use('/api/notes', requireUser, requireActive, noteRoutes);
+app.use('/api/reviews', reviewRoutes); // no login: the review link carries a signed token
 app.use('/api', requireUser, requireActive, accountRoutes, socialRoutes, groupRoutes, messageRoutes);
 app.use('/api', () => {
   throw new HttpError(404, 'Not found');

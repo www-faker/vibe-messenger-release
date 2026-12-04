@@ -162,3 +162,20 @@ code { background: var(--panel-2); border-radius: 6px; padding: 1px 6px; font-si
   .nav-brand small { display: none; }
   .nav nav a { padding: 6px 8px; font-size: 14px; }
 }
+
+/* ---------- user experience (reviews) ---------- */
+.star-bars { display: grid; gap: 6px; max-width: 520px; }
+.star-bar { display: grid; grid-template-columns: 44px 1fr 36px; align-items: center; gap: 10px; background: none; border: 1px solid transparent; border-radius: 8px; padding: 4px 6px; cursor: pointer; color: inherit; font: inherit; text-align: left; }
+.star-bar:hover { background: rgba(127, 140, 170, 0.12); }
+.star-bar.active { border-color: #f5b301; }
+.star-bar .track { height: 10px; border-radius: 5px; background: rgba(127, 140, 170, 0.2); overflow: hidden; }
+.star-bar .fill { display: block; height: 100%; background: #f5b301; border-radius: 5px; }
+.star-bar .cnt { text-align: right; }
+.reviews { display: grid; gap: 12px; }
+.review { border: 1px solid rgba(127, 140, 170, 0.25); border-radius: 12px; padding: 12px 14px; }
+.review-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.review-head .spacer { flex: 1; }
+.review-stars { color: #f5b301; font-size: 18px; letter-spacing: 1px; white-space: nowrap; }
+.review-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 4px; }
+.review .foot { display: flex; justify-content: flex-end; }
+.muted.small { font-size: 13px; }

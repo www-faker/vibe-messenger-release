@@ -473,25 +473,6 @@ label input { margin-top: 6px; color: var(--text); font-weight: 400; font-size: 
 .lightbox-close:hover { background: rgba(255,255,255,0.24); }
 
 /* ===================== Notes ===================== */
-.note-item { display: block; padding: 10px 12px; border-radius: 12px; cursor: pointer; }
-.note-item:hover { background: var(--sidebar-hover); }
-.note-item.active { background: var(--sidebar-active); }
-.note-item .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.note-item .preview { font-size: 13px; color: var(--sidebar-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
-.note-title {
-  flex: 1; min-width: 0;
-  font-size: 17px; font-weight: 700;
-  border: none; background: transparent; padding: 6px 4px; box-shadow: none !important;
-}
-.note-status { font-size: 12px; white-space: nowrap; }
-.note-body {
-  flex: 1; resize: none;
-  border: none; border-radius: 0;
-  padding: 22px 26px;
-  background: var(--surface);
-  font-size: 15px; line-height: 1.6;
-  box-shadow: none !important;
-}
 
 /* ===================== Settings & confirm ===================== */
 .dialog.wide { width: min(520px, 94vw); max-height: 90vh; }
@@ -524,7 +505,6 @@ label input { margin-top: 6px; color: var(--text); font-weight: 400; font-size: 
   .app.chat-open .sidebar { display: none; }
   .app.chat-open .chat { display: flex; }
   .mobile-only { display: inline-block; }
-  .note-body { padding: 16px; }
   .profile-row { flex-direction: column; align-items: flex-start; }
   .bubble-row { max-width: 88%; }
   .chat-header { padding: 10px 12px; }
@@ -597,7 +577,7 @@ html { -webkit-tap-highlight-color: transparent; }
   .bubble:active { filter: brightness(0.92); }
   input, textarea, select { font-size: 16px !important; } /* stops iPhone zooming in when typing */
   .icon-btn { min-width: 40px; min-height: 40px; }
-  .chat-item, .person, .note-item { min-height: 52px; }
+  .chat-item, .person { min-height: 52px; }
 }
 @media (max-width: 760px) {
   /* keep clear of the notch and the home bar */
@@ -657,3 +637,19 @@ a.text-link { text-align: center; }
 .pending-box span { min-width: 0; flex: 1; }
 .check-row { display: flex; gap: 8px; align-items: center; font-weight: 500; }
 .check-row input { width: auto; margin: 0; }
+
+/* ---------- Review page (/review) ---------- */
+.stars { display: flex; justify-content: center; gap: 6px; margin: 6px 0 2px; }
+.stars button {
+  font-size: 40px; line-height: 1; padding: 4px; background: none; border: none; cursor: pointer;
+  color: var(--border); transition: transform 0.1s, color 0.1s;
+}
+.stars button.on { color: #f5b301; }
+.stars button:hover { transform: scale(1.12); }
+.stars button:focus-visible { outline: 2px solid var(--primary); border-radius: 8px; }
+label textarea { margin-top: 6px; color: var(--text); font-weight: 400; font-size: 15px; resize: vertical; }
+.right { text-align: right; }
+.done-icon { font-size: 44px; }
+
+/* ---------- Pinned chats ---------- */
+.chat-item .pin { font-size: 11px; margin-right: 4px; }

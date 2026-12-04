@@ -172,10 +172,13 @@ export function sendTemplateEmail(user, { subject, body }, vars = {}) {
     .split(/\n{2,}/)
     .map((para) => `<p>${escapeHtml(para).replace(/\n/g, '<br>').replace(/https?:\/\/[^\s<]+/g, (u) => `<a href="${u}" style="color:#13306e">${u}</a>`)}</p>`)
     .join('\n');
+  // The "Do you enjoy the app?" email gets a button to the review page.
+  const rate = vars.reviewLink ? button(vars.reviewLink, '⭐ Rate Vibe Messenger') : '';
+  const rateText = vars.reviewLink ? `\n\nRate Vibe Messenger: ${vars.reviewLink}` : '';
   return sendEmail({
     to: { email: user.email, name: user.username },
     subject: fillTemplate(subject, all),
-    text: `${text}\n\n--\nYou get this because you have a Vibe Messenger account. You can turn these emails off in Settings.`,
-    html: layout(title, html, 'You get this because you have a Vibe Messenger account. You can turn these emails off in Settings.'),
+    text: `${text}${rateText}\n\n--\nYou get this because you have a Vibe Messenger account. You can turn these emails off in Settings.`,
+    html: layout(title, html + rate, 'You get this because you have a Vibe Messenger account. You can turn these emails off in Settings.'),
   });
 }

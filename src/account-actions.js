@@ -6,6 +6,7 @@ import {
 } from './config.js';
 import { memberIds, friendIdSet, loadChat, parseContent, loadMessage } from './chat-data.js';
 import { avatarPath, chatDir, mediaPath, removeQuietly, deleteNotesFile } from './files.js';
+import { deleteReview } from './reviews.js';
 import { notify, disconnectUser } from './realtime.js';
 import { getState, updateState, deleteState } from './user-state.js';
 import { emailProblem } from './email-check.js';
@@ -59,7 +60,8 @@ export async function deleteAccount(id) {
       return media ? removeQuietly(mediaPath(r.chat_id, media)) : null;
     }),
     removeQuietly(avatarPath(id)),
-    deleteNotesFile(id),
+    deleteNotesFile(id), // left over from the removed Notes feature
+    deleteReview(id),
     deleteState(id),
   ]);
 

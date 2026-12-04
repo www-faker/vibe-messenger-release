@@ -57,8 +57,6 @@ function freshState() {
     editingId: null,
     attachments: [], // photos/videos waiting to be sent: { file, url, isImage }
     uploading: false,
-    notes: [],
-    activeNoteId: null,
     avatarVer: new Map(), // userId -> version (cache-buster)
     ws: null,
     wsRetry: 0,
@@ -372,7 +370,6 @@ function resetToAuth() {
   const ws = state.ws;
   state.ws = null;
   ws?.close();
-  flushNote();
   $$('dialog[open]').forEach((d) => d.close());
   Object.assign(state, freshState());
   clearAttachment();
@@ -389,7 +386,7 @@ async function startApp(user) {
   $('#auth-view').classList.add('hidden');
   $('#app-view').classList.remove('hidden');
   renderMe();
-  await Promise.all([loadChats(), loadFriends(), loadNotes()]);
+  await Promise.all([loadChats(), loadFriends()]);
   if (![...state.chats.values()].some((c) => c.isSelf)) {
     // Every user gets a private chat with themselves.
     try {
@@ -417,17 +414,16 @@ function renderMe() {
 /* ===================== Sidebar tabs ===================== */
 function setTab(tab) {
   $$('.side-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
-  for (const t of ['chats', 'friends', 'notes']) $(`#tab-${t}`).classList.toggle('hidden', tab !== t);
+  for (const t of ['chats', 'friends']) $(`#tab-${t}`).classList.toggle('hidden', tab !== t);
 }
 $$('.side-tabs button').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
 
-// Which panel is shown on the right: 'empty' | 'chat' | 'note'
+// Which panel is shown on the right: 'empty' | 'chat'
 function showView(view) {
   $('#empty-state').classList.toggle('hidden', view !== 'empty');
   $('#chat-view').classList.toggle('hidden', view !== 'chat');
-  $('#note-view').classList.toggle('hidden', view !== 'note');
   $('#app-view').classList.toggle('chat-open', view !== 'empty');
-  // On phones, opening a chat/note adds a history step so the Back button/gesture returns to the list.
+  // On phones, opening a chat adds a history step so the Back button/gesture returns to the list.
   if (view !== 'empty' && narrowScreen.matches && !history.state?.vmOpen) history.pushState({ vmOpen: true }, '');
   else if (view === 'empty' && history.state?.vmOpen) history.back();
 }
@@ -437,11 +433,10 @@ window.addEventListener('popstate', () => {
   if (openDialog) {
     // Back closes the open menu/dialog first and keeps the chat open.
     openDialog.close();
-    if (state.activeId || state.activeNoteId) history.pushState({ vmOpen: true }, '');
+    if (state.activeId) history.pushState({ vmOpen: true }, '');
     return;
   }
-  if (state.activeNoteId) closeNote();
-  else if (state.activeId) closeChat();
+  if (state.activeId) closeChat();
 });
 
 /* ===================== Chats ===================== */
@@ -456,8 +451,10 @@ async function loadChats() {
 function renderChatList() {
   if (!state.me) return;
   const list = $('#chat-list');
-  // The private chat is pinned at the top; the rest are sorted by latest activity.
-  const chats = [...state.chats.values()].sort((a, b) => b.isSelf - a.isSelf || chatActivity(b) - chatActivity(a));
+  // Your private chat is always on top, then the chats you pinned (newest pin first), then the rest by latest activity.
+  const pins = pinnedIds();
+  const pinRank = (c) => (c.isSelf ? -1 : pins.includes(c.id) ? pins.indexOf(c.id) : Infinity);
+  const chats = [...state.chats.values()].sort((a, b) => pinRank(a) - pinRank(b) || chatActivity(b) - chatActivity(a));
   if (!chats.length) {
     list.replaceChildren(el('li', { class: 'empty', text: 'No chats yet. Add a friend, then message them or start a group!' }));
   } else {
@@ -475,6 +472,12 @@ function renderChatList() {
           {
             class: `chat-item${chat.id === state.activeId ? ' active' : ''}${unread ? ' unread' : ''}`,
             onclick: () => openChat(chat.id),
+            // Right-click (computer) or long-press (phone): pin / unpin.
+            oncontextmenu: (e) => {
+              if (chat.isSelf) return;
+              e.preventDefault();
+              openSheet(chatName(chat), [pinMenuItem(chat)]);
+            },
           },
           chatAvatar(chat),
           el(
@@ -482,7 +485,9 @@ function renderChatList() {
             { class: 'info' },
             el('div', { class: 'top' },
               el('span', { class: 'name', text: chatName(chat) }),
-              el('span', { class: 'time', text: last || !chat.isSelf ? fmtShort(chatActivity(chat)) : '' })),
+              el('span', { class: 'time' },
+                pins.includes(chat.id) ? el('span', { class: 'pin', title: 'Pinned', text: '📌' }) : null,
+                last || !chat.isSelf ? fmtShort(chatActivity(chat)) : '')),
             el('div', { class: 'bottom' },
               el('span', { class: 'preview', text: preview.replace(/\s+/g, ' ') }),
               unread ? el('span', { class: 'badge', text: String(unread) }) : null),
@@ -492,6 +497,25 @@ function renderChatList() {
     );
   }
   updateTitle();
+}
+
+/* ---------- pinned chats ---------- */
+function pinnedIds() {
+  return (state.me?.pinnedChats || []).filter((id) => state.chats.has(id));
+}
+function pinMenuItem(chat) {
+  const pinned = pinnedIds().includes(chat.id);
+  return [pinned ? '📌 Unpin chat' : '📌 Pin chat', () => setPinned(chat.id, !pinned)];
+}
+async function setPinned(chatId, pinned) {
+  try {
+    const { pinnedChats } = await api(`/me/pins/${chatId}`, { method: 'PUT', body: { pinned } });
+    state.me.pinnedChats = pinnedChats;
+    renderChatList();
+    toast(pinned ? 'Chat pinned to the top' : 'Chat unpinned');
+  } catch (err) {
+    toast(err.message, true);
+  }
 }
 
 function updateTitle() {
@@ -528,6 +552,7 @@ $('#chat-menu-btn').addEventListener('click', () => {
   if (!chat) return;
   if (chat.isGroup) {
     openSheet(chat.name, [
+      pinMenuItem(chat),
       ['ℹ️ Group info', () => openGroupInfo(chat.id)],
       ['🖼️ Change group photo', () => pickGroupPhoto(chat.id)],
       ['✎ Rename group', () => openGroupInfo(chat.id, 'name')],
@@ -536,15 +561,12 @@ $('#chat-menu-btn').addEventListener('click', () => {
     ]);
   } else {
     const other = chat.members.find((m) => m.id !== state.me.id);
-    openSheet(chatName(chat), [['👤 View profile', () => openProfile(other?.id)]]);
+    openSheet(chatName(chat), [pinMenuItem(chat), ['👤 View profile', () => openProfile(other?.id)]]);
   }
 });
 
 async function openChat(id) {
   if (!state.chats.has(id)) return;
-  flushNote();
-  state.activeNoteId = null;
-  renderNoteList();
   if (state.activeId !== id) {
     cancelEdit();
     clearAttachment();
@@ -580,8 +602,7 @@ function closeChat() {
 
 $$('.back-btn').forEach((b) =>
   b.addEventListener('click', () => {
-    if (state.activeNoteId) closeNote();
-    else closeChat();
+    closeChat();
   }),
 );
 
@@ -1458,135 +1479,6 @@ function removeChat(id) {
   renderChatList();
 }
 
-/* ===================== Private notes ===================== */
-let noteSaveTimer = null;
-let noteDirty = false;
-
-async function loadNotes() {
-  const { notes } = await api('/notes');
-  state.notes = notes;
-  renderNoteList();
-}
-
-function renderNoteList() {
-  const list = $('#note-list');
-  if (!state.notes.length) {
-    list.replaceChildren(el('li', { class: 'empty', text: 'No notes yet. Ideas, lists, reminders: write them down here.' }));
-    return;
-  }
-  list.replaceChildren(
-    ...state.notes.map((n) =>
-      el(
-        'li',
-        { class: `note-item${n.id === state.activeNoteId ? ' active' : ''}`, onclick: () => openNote(n.id) },
-        el('div', { class: 'name', text: n.title || 'Untitled note' }),
-        el('div', { class: 'preview', text: `${fmtShort(n.updatedAt)} · ${(n.body || 'Empty').replace(/\s+/g, ' ').slice(0, 80)}` }),
-      ),
-    ),
-  );
-}
-
-function openNote(id) {
-  const note = state.notes.find((n) => n.id === id);
-  if (!note) return;
-  flushNote();
-  cancelEdit();
-  clearAttachment();
-  state.activeId = null;
-  state.activeNoteId = id;
-  $('#note-title').value = note.title;
-  $('#note-body').value = note.body;
-  $('#note-status').textContent = `Saved ${fmtShort(note.updatedAt)}`;
-  showView('note');
-  renderNoteList();
-  renderChatList();
-  if (matchMedia('(min-width: 761px)').matches) (note.title ? $('#note-body') : $('#note-title')).focus();
-}
-
-function closeNote() {
-  flushNote();
-  state.activeNoteId = null;
-  showView('empty');
-  renderNoteList();
-}
-
-$('#new-note-btn').addEventListener('click', async () => {
-  try {
-    const { note } = await api('/notes', { method: 'POST', body: { title: '', body: '' } });
-    state.notes.unshift(note);
-    openNote(note.id);
-    $('#note-title').focus();
-  } catch (err) {
-    toast(err.message, true);
-  }
-});
-
-// Notes save automatically shortly after you stop typing.
-function scheduleNoteSave() {
-  noteDirty = true;
-  $('#note-status').textContent = 'Unsaved changes…';
-  clearTimeout(noteSaveTimer);
-  noteSaveTimer = setTimeout(saveNote, 800);
-}
-$('#note-title').addEventListener('input', scheduleNoteSave);
-$('#note-body').addEventListener('input', scheduleNoteSave);
-document.addEventListener('keydown', (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key === 's' && state.activeNoteId) {
-    e.preventDefault();
-    saveNote();
-  }
-});
-
-async function saveNote() {
-  clearTimeout(noteSaveTimer);
-  const id = state.activeNoteId;
-  if (!id || !noteDirty) return;
-  noteDirty = false;
-  const title = $('#note-title').value;
-  const body = $('#note-body').value;
-  $('#note-status').textContent = 'Saving…';
-  try {
-    const { note } = await api(`/notes/${id}`, { method: 'PUT', body: { title, body } });
-    const idx = state.notes.findIndex((n) => n.id === id);
-    if (idx >= 0) state.notes.splice(idx, 1);
-    state.notes.unshift(note);
-    if (state.activeNoteId === id) $('#note-status').textContent = 'Saved';
-    renderNoteList();
-  } catch (err) {
-    noteDirty = true;
-    if (state.activeNoteId === id) $('#note-status').textContent = 'Not saved!';
-    toast(err.message, true);
-  }
-}
-
-// Save right away (used when switching away from a note).
-function flushNote() {
-  if (noteDirty && state.activeNoteId) saveNote();
-}
-window.addEventListener('beforeunload', (e) => {
-  if (noteDirty) {
-    saveNote();
-    e.preventDefault();
-  }
-});
-
-$('#note-delete').addEventListener('click', () => {
-  const id = state.activeNoteId;
-  const note = state.notes.find((n) => n.id === id);
-  if (!note) return;
-  confirmAction({
-    action: 'Delete note',
-    detail: `"${note.title || 'Untitled note'}" will be deleted forever.`,
-    run: async () => {
-      clearTimeout(noteSaveTimer);
-      noteDirty = false;
-      await api(`/notes/${id}`, { method: 'DELETE' });
-      state.notes = state.notes.filter((n) => n.id !== id);
-      closeNote();
-    },
-  });
-});
-
 /* ===================== Settings ===================== */
 const settingsDialog = $('#settings-dialog');
 
@@ -1812,7 +1704,7 @@ $('#delete-account-btn').addEventListener('click', () =>
   confirmAction({
     action: 'Delete account',
     detail:
-      'This permanently deletes your account, your messages, photos, videos, notes, direct chats and friends. This cannot be undone.',
+      'This permanently deletes your account, your messages, photos, videos, direct chats and friends. This cannot be undone.',
     password: true,
     run: async (password) => {
       await api('/me/delete', { method: 'POST', body: { password } });
@@ -1917,6 +1809,12 @@ function handleEvent(ev) {
       break;
     case 'account:update':
       refreshMe();
+      break;
+    case 'pins:update':
+      if (state.me) {
+        state.me.pinnedChats = ev.pinnedChats || [];
+        renderChatList();
+      }
       break;
     case 'profile:update':
       if (ev.userId === state.me.id) api('/me').then(({ user }) => (state.me.about = user.about)).catch(() => {});
@@ -2099,6 +1997,16 @@ async function refreshMe() {
     /* ignore */
   }
 }
+
+/* ===================== Rate the app ===================== */
+$('#rate-btn').addEventListener('click', async () => {
+  try {
+    const { url } = await api('/me/review-link');
+    location.href = `${url}&from=app`;
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
 
 /* ===================== Android app: notifications ===================== */
 // Inside the Android app, window.VibeAndroid is the app's bridge (push token, notification permission).

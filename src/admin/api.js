@@ -7,7 +7,8 @@ import { q } from '../db.js';
 import { HttpError, toId, str } from '../security.js';
 import { DIRS, DATA_DIR, MAIL_READY, PUBLIC_URL, UUID_RE } from '../config.js';
 import { parseContent, loadChat, memberIds } from '../chat-data.js';
-import { avatarPath, groupPhotoPath, removeQuietly, readNotes } from '../files.js';
+import { avatarPath, groupPhotoPath, removeQuietly } from '../files.js';
+import { listReviews, reviewStats, reviewOf, deleteReview } from '../reviews.js';
 import { getState, updateState } from '../user-state.js';
 import { notify } from '../realtime.js';
 import { mailProvider, fillTemplate, escapeHtml } from '../mailer.js';
@@ -53,6 +54,7 @@ router.get('/stats', (req, res) => {
     messagesToday: count('SELECT COUNT(*) n FROM messages WHERE created_at > ?', Date.now() - DAY),
     mediaFiles,
     mediaBytes,
+    reviews: reviewStats(),
     emailsSent24h: log.filter((e) => e.ok && e.at > Date.now() - DAY).length,
     emailsFailed24h: log.filter((e) => !e.ok && e.at > Date.now() - DAY).length,
     mail: { ready: MAIL_READY, provider: mailProvider, publicUrl: PUBLIC_URL || null },
@@ -104,7 +106,6 @@ router.get('/users/:id', async (req, res) => {
   const media = q("SELECT chat_id, content FROM messages WHERE sender_id = ? AND deleted = 0 AND content LIKE '[[vm-media]]%'").all(u.id);
   let mediaBytes = 0;
   for (const m of media) mediaBytes += parseContent(m.content).media?.size || 0;
-  const notes = await readNotes(u.id).catch(() => []);
   res.json({
     user: {
       id: u.id, username: u.username, email: u.email, createdAt: u.created_at,
@@ -130,8 +131,9 @@ router.get('/users/:id', async (req, res) => {
     }),
     stats: {
       messages: q('SELECT COUNT(*) n FROM messages WHERE sender_id = ? AND deleted = 0').get(u.id).n,
-      mediaFiles: media.length, mediaBytes, notes: notes.length,
+      mediaFiles: media.length, mediaBytes,
     },
+    review: reviewOf(u.id),
     emails: readLog().filter((e) => e.userId === u.id).slice(0, 30),
   });
 });
@@ -274,6 +276,19 @@ function* walkUploads() {
     }
   }
 }
+
+/* ---------------------- user experience (reviews) ---------------------- */
+router.get('/reviews', (req, res) => {
+  const reviews = listReviews().map((r) => {
+    const u = q('SELECT username FROM users WHERE id = ?').get(r.userId);
+    return { ...r, username: u?.username || r.username, exists: !!u };
+  });
+  res.json({ stats: reviewStats(reviews), reviews, feedback: getSettings().feedback });
+});
+router.delete('/reviews/:userId', async (req, res) => {
+  await deleteReview(Number(req.params.userId));
+  res.json({ ok: true });
+});
 
 router.get('/files', (req, res) => {
   // Map media id -> message

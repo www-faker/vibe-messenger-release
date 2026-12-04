@@ -8,6 +8,7 @@ import { q } from './db.js';
 import { writeFileAtomic, withLock } from './files.js';
 import { getState, updateState } from './user-state.js';
 import { fillTemplate, sendTemplateEmail } from './mailer.js';
+import { reviewLink } from './reviews.js';
 
 const TEMPLATES = path.join(DIRS.admin, 'templates.json');
 const SETTINGS = path.join(DIRS.admin, 'settings.json');
@@ -24,7 +25,7 @@ const DEFAULT_TEMPLATES = [
     id: 'feedback',
     name: 'Do you enjoy the app?',
     subject: 'Hey {username}, do you enjoy Vibe Messenger?',
-    body: "Hi {username},\n\nYou've been using Vibe Messenger for a few days now. Do you enjoy the app?\n\nWe'd love to hear what you like and what we could do better. Just reply to this email with your thoughts.\n\nThanks!\nThe Vibe Messenger team",
+    body: "Hi {username},\n\nYou've been using Vibe Messenger for a few days now. Do you enjoy the app?\n\nTap the button below to give it 1 to 5 stars and tell us what you like and what we could do better. It takes 30 seconds.\n\nThanks!\nThe Vibe Messenger team",
   },
 ];
 const DEFAULT_SETTINGS = {
@@ -109,7 +110,9 @@ export async function sendTemplateTo(userId, template, kind = 'manual') {
   const subject = fillTemplate(template.subject, { username: user.username, email: user.email, app: 'Vibe Messenger' });
   try {
     if (!MAIL_READY) throw new Error("Email isn't set up on this server");
-    await sendTemplateEmail(user, template);
+    // The feedback template (whatever the admin picked for it) always carries the review button.
+    const isFeedback = kind === 'feedback' || template.id === getSettings().feedback.templateId;
+    await sendTemplateEmail(user, template, isFeedback ? { reviewLink: reviewLink(user.id) } : {});
     await log({ kind, userId: user.id, username: user.username, email: user.email, subject, ok: true });
     return { ok: true };
   } catch (err) {

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Rate the app · Vibe Messenger</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='24' fill='%2313306e'/><path d='M25 30h50a6 6 0 0 1 6 6v26a6 6 0 0 1-6 6H45l-14 12v-12h-6a6 6 0 0 1-6-6V36a6 6 0 0 1 6-6z' fill='white'/></svg>" />
+  <script src="/theme.js"></script>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body data-page="review">
+  <div class="auth">
+    <div class="auth-card">
+      <div class="brand">
+        <div class="logo">⭐</div>
+        <h1>Do you enjoy Vibe Messenger?</h1>
+        <p id="review-who" class="muted">One moment…</p>
+      </div>
+
+      <form id="review-form" class="hidden" novalidate>
+        <div class="stars" id="stars" role="radiogroup" aria-label="Your rating">
+          <button type="button" role="radio" data-star="1" aria-label="1 star — bad">★</button>
+          <button type="button" role="radio" data-star="2" aria-label="2 stars">★</button>
+          <button type="button" role="radio" data-star="3" aria-label="3 stars — okay">★</button>
+          <button type="button" role="radio" data-star="4" aria-label="4 stars">★</button>
+          <button type="button" role="radio" data-star="5" aria-label="5 stars — great">★</button>
+        </div>
+        <p id="star-label" class="muted center-note">Tap the stars</p>
+        <label>What do you like? What could be better? <span class="muted">(optional)</span>
+          <textarea name="text" id="review-text" rows="5" maxlength="1000" placeholder="Tell us anything…"></textarea>
+        </label>
+        <p class="muted small-text right" id="review-count">0 / 1000</p>
+        <p id="review-error" class="error hidden"></p>
+        <button id="review-submit" class="btn primary block" type="submit" disabled>Send review</button>
+      </form>
+
+      <div id="review-done" class="page-done hidden">
+        <div class="done-icon">💙</div>
+        <p><b>Thank you for your review!</b></p>
+        <p class="muted small-text">You can change it any time with the same link, or in Settings → Rate the app.</p>
+        <a class="btn primary block" href="/">Open Vibe Messenger</a>
+      </div>
+
+      <div id="review-broken" class="page-done hidden">
+        <p id="review-broken-text"></p>
+        <a class="btn primary block" href="/">Open Vibe Messenger</a>
+      </div>
+
+      <button type="button" class="text-link theme-link" data-theme-toggle>Switch theme</button>
+    </div>
+  </div>
+  <script src="/review.js" defer></script>
+</body>
+</html>

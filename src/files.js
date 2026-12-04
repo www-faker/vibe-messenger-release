@@ -1,4 +1,4 @@
-// Files on disk: photos, videos, avatars and private notes (all inside the data folder).
+// Files on disk: photos, videos and avatars (all inside the data folder).
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import path from 'node:path';
@@ -35,7 +35,7 @@ export async function writeFileAtomic(target, data) {
   await fs.rename(tmp, target);
 }
 
-// One write at a time per user, so two tabs saving notes can't overwrite each other.
+// One write at a time per key, so two requests can't overwrite each other's file.
 const locks = new Map();
 export function withLock(key, fn) {
   const run = (locks.get(key) || Promise.resolve()).then(fn, fn);
@@ -45,15 +45,6 @@ export function withLock(key, fn) {
   return run;
 }
 
-export async function readNotes(userId) {
-  try {
-    return JSON.parse(await fs.readFile(notesPath(userId), 'utf8'));
-  } catch (err) {
-    if (err.code === 'ENOENT') return [];
-    throw err;
-  }
-}
-export const writeNotes = (userId, notes) => writeFileAtomic(notesPath(userId), JSON.stringify(notes));
 export const deleteNotesFile = (userId) => removeQuietly(notesPath(userId));
 
 // Group photo + description live in the group's own folder (uploads/<chatId>/), so they are
