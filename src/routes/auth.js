@@ -33,7 +33,8 @@ router.post('/register', async (req, res) => {
 
 router.post('/login', async (req, res) => {
   const b = body(req);
-  const identifier = str(b.identifier).trim().toLowerCase();
+  const typed = str(b.identifier).trim();
+  const identifier = typed.toLowerCase(); // for the rate limits (any spelling counts against the same account)
   const password = str(b.password);
   if (!identifier || !password) throw new HttpError(400, 'Enter your username or email and password');
   if (identifier.length > 254 || password.length > 128) throw new HttpError(401, 'Wrong login details');
@@ -43,8 +44,10 @@ router.post('/login', async (req, res) => {
   enforceLimit(`login-ip:${ip}`, LIMITS.loginPerIp, tooMany);
   enforceLimit(`login-id:${identifier}`, LIMITS.loginPerAccount, tooMany);
 
-  const column = identifier.includes('@') ? 'email' : 'username';
-  const row = q(`SELECT id, username, email, password_hash, salt FROM users WHERE ${column} = ?`).get(identifier);
+  // Emails: any capitals (like everywhere). Usernames: exactly as you wrote them when you signed up ("Maks", not "maks").
+  const row = identifier.includes('@')
+    ? q('SELECT id, username, email, password_hash, salt FROM users WHERE email = ?').get(identifier)
+    : q('SELECT id, username, email, password_hash, salt FROM users WHERE username = ? COLLATE BINARY').get(typed);
   let ok = false;
   if (row) ok = await verifyPassword(password, row.password_hash, row.salt);
   else await fakePasswordCheck(password);
