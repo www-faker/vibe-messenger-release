@@ -12,7 +12,32 @@ export const EXT = {
   'image/webp': 'webp',
   'video/mp4': 'mp4',
   'video/webm': 'webm',
+  // voice messages
+  'audio/webm': 'weba',
+  'audio/ogg': 'ogg',
+  'audio/mp4': 'm4a',
+  // documents
+  'application/pdf': 'pdf',
+  'application/msword': 'doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.ms-excel': 'xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'application/vnd.ms-powerpoint': 'ppt',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+  'application/vnd.oasis.opendocument.text': 'odt',
+  'application/vnd.oasis.opendocument.spreadsheet': 'ods',
+  'application/vnd.oasis.opendocument.presentation': 'odp',
+  'application/rtf': 'rtf',
+  'application/zip': 'zip',
+  'text/plain': 'txt',
+  'text/csv': 'csv',
+  'text/markdown': 'md',
 };
+// File extension (as typed by the user) → document type. The file's first bytes must match too (see documentType).
+export const DOC_TYPES = Object.fromEntries(
+  Object.entries(EXT).filter(([t]) => t.startsWith('application/') || t.startsWith('text/')).map(([t, ext]) => [ext, t]),
+);
+export const backgroundPath = (userId) => path.join(DIRS.backgrounds, `${userId}.jpg`);
 
 export const chatDir = (chatId) => path.join(DIRS.uploads, String(chatId));
 export const mediaFileName = (media) => `${media.id}.${EXT[media.type] || 'bin'}`;

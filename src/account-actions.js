@@ -5,7 +5,7 @@ import {
   MEDIA_MARK, PUBLIC_URL, PORT, VERIFY_TTL_SEC, VERIFY_AUDIENCE, EMAIL_CHANGE_AUDIENCE, MAIL_READY, RESET_TTL_SEC, RESET_AUDIENCE,
 } from './config.js';
 import { memberIds, friendIdSet, loadChat, parseContent, loadMessage } from './chat-data.js';
-import { avatarPath, chatDir, mediaPath, removeQuietly, deleteNotesFile } from './files.js';
+import { avatarPath, chatDir, mediaPath, removeQuietly, deleteNotesFile, backgroundPath } from './files.js';
 import { deleteReview } from './reviews.js';
 import { notify, disconnectUser } from './realtime.js';
 import { getState, updateState, deleteState } from './user-state.js';
@@ -60,6 +60,7 @@ export async function deleteAccount(id) {
       return media ? removeQuietly(mediaPath(r.chat_id, media)) : null;
     }),
     removeQuietly(avatarPath(id)),
+    removeQuietly(backgroundPath(id)),
     deleteNotesFile(id), // left over from the removed Notes feature
     deleteReview(id),
     deleteState(id),

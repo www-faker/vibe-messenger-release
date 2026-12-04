@@ -16,6 +16,7 @@ export const DIRS = {
   notes: path.join(DATA_DIR, 'notes'), // old private notes (feature removed; files are deleted with the account)
   profiles: path.join(DATA_DIR, 'profiles'), // "About me" text: profiles/<userId>.json
   tmp: path.join(DATA_DIR, 'tmp'), // uploads in progress
+  backgrounds: path.join(DATA_DIR, 'backgrounds'), // own chat background photos: backgrounds/<userId>.jpg
   admin: path.join(DATA_DIR, 'admin'), // admin center: email templates, automatic email settings, email log
 };
 for (const dir of [DATA_DIR, ...Object.values(DIRS)]) fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -67,6 +68,11 @@ export const MAX_GROUP_MEMBERS = 100;
 export const PAGE_SIZE = 50;
 export const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 export const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
+export const MAX_DOC_BYTES = 25 * 1024 * 1024;
+export const MAX_VOICE_BYTES = 10 * 1024 * 1024;
+export const MAX_VOICE_SECONDS = 5 * 60;
+export const MAX_BACKGROUND_BYTES = 1.5 * 1024 * 1024;
+export const USERNAME_CHANGE_DAYS = 30;
 export const AVATAR_SIZE = 125;
 export const MAX_AVATAR_BYTES = 200 * 1024;
 export const MAX_PINNED = 10; // pinned chats per user

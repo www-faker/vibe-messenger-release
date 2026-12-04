@@ -109,7 +109,7 @@ export function pushNewMessage(message, memberIds) {
   if (!chat) return;
   const body = message.content?.trim()
     ? message.content.trim()
-    : message.media?.kind === 'video' ? '🎥 Video' : message.media ? '📷 Photo' : 'New message';
+    : { video: '🎥 Video', image: '📷 Photo', voice: '🎤 Voice message', document: `📄 ${message.media?.name || 'Document'}` }[message.media?.kind] || 'New message';
   const data = {
     type: 'message',
     chatId: String(message.chatId),

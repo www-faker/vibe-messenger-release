@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.content.pm.PackageManager;
 import android.provider.Settings;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 
 import com.google.firebase.messaging.FirebaseMessaging;
 
@@ -44,6 +45,8 @@ public class MainActivity extends Activity {
     static final String EXTRA_CHAT = "chatId";
     private static final int PICK_FILES = 1;
     private static final int ASK_NOTIFICATIONS = 2;
+    private static final int ASK_MICROPHONE = 3;
+    private PermissionRequest micRequest; // the page asked for the microphone (voice messages)
     private static volatile boolean onScreen;
     private static WeakReference<MainActivity> current = new WeakReference<>(null);
     private static final int NAVY = 0xFF13306E;
@@ -209,6 +212,24 @@ public class MainActivity extends Activity {
                 }
             }
 
+            // Voice messages: the page wants the microphone. Ask Android once, then let the page use it.
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                boolean audioOnly = true;
+                for (String r : request.getResources()) if (!PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) audioOnly = false;
+                if (!audioOnly || !isMessengerUrl(request.getOrigin())) {
+                    request.deny();
+                    return;
+                }
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(new String[] { PermissionRequest.RESOURCE_AUDIO_CAPTURE });
+                } else {
+                    if (micRequest != null) micRequest.deny();
+                    micRequest = request;
+                    requestPermissions(new String[] { Manifest.permission.RECORD_AUDIO }, ASK_MICROPHONE);
+                }
+            }
+
             // Full-screen videos.
             @Override
             public void onShowCustomView(View view, CustomViewCallback callback) {
@@ -249,8 +270,11 @@ public class MainActivity extends Activity {
         List<String> out = new ArrayList<>();
         if (accept != null)
             for (String part : accept)
-                for (String t : part.split(","))
-                    if (t.trim().contains("/")) out.add(t.trim());
+                for (String t : part.split(",")) {
+                    t = t.trim();
+                    if (t.startsWith(".")) return new String[0]; // documents by extension: show every file
+                    if (t.contains("/")) out.add(t);
+                }
         return out.toArray(new String[0]);
     }
 
@@ -340,6 +364,17 @@ public class MainActivity extends Activity {
         root.removeAllViews();
         web.destroy();
         super.onDestroy();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == ASK_MICROPHONE && micRequest != null) {
+            if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED)
+                micRequest.grant(new String[] { PermissionRequest.RESOURCE_AUDIO_CAPTURE });
+            else micRequest.deny();
+            micRequest = null;
+        }
     }
 
     private long appVersionCode() {

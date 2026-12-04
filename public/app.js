@@ -10,6 +10,7 @@ function el(tag, props = {}, ...children) {
     if (v == null || v === false) continue;
     if (k === 'class') node.className = v;
     else if (k === 'text') node.textContent = v;
+    else if (k === 'style') node.style.cssText = v; // through the DOM: allowed by the strict security policy
     else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
     else node.setAttribute(k, v === true ? '' : v);
   }
@@ -210,10 +211,33 @@ function chatAvatar(chat, cls = '') {
 }
 const chatActivity = (c) => c.lastMessage?.createdAt ?? c.createdAt;
 
+const fmtDuration = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+
+// Text with clickable links (http/https only). Built from text nodes, so nothing in a message can become HTML.
+function linkify(text) {
+  const parts = [];
+  let last = 0;
+  for (const m of text.matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {
+    const url = m[0].replace(/[.,;:!?)\]}]+$/, '');
+    let ok = false;
+    try {
+      ok = ['http:', 'https:'].includes(new URL(url).protocol);
+    } catch {
+      /* not a link */
+    }
+    if (!ok) continue;
+    if (m.index > last) parts.push(text.slice(last, m.index));
+    parts.push(el('a', { href: url, target: '_blank', rel: 'noopener noreferrer nofollow', text: url }));
+    last = m.index + url.length;
+  }
+  parts.push(text.slice(last));
+  return parts;
+}
+
 function messagePreview(m) {
   if (m.deleted) return 'Message deleted';
   if (m.media) {
-    const label = m.media.kind === 'video' ? '🎬 Video' : '📷 Photo';
+    const label = { video: '🎬 Video', voice: `🎤 Voice message${m.media.duration ? ` (${fmtDuration(m.media.duration)})` : ''}`, document: `📄 ${m.media.name}` }[m.media.kind] || '📷 Photo';
     return m.content ? `${label} · ${m.content}` : label;
   }
   return m.content;
@@ -394,6 +418,7 @@ async function startApp(user) {
   $('#auth-view').classList.add('hidden');
   $('#app-view').classList.remove('hidden');
   renderMe();
+  applyBackground();
   await Promise.all([loadChats(), loadFriends()]);
   if (![...state.chats.values()].some((c) => c.isSelf)) {
     // Every user gets a private chat with themselves.
@@ -541,7 +566,7 @@ function renderChatHeader() {
     : chat.isGroup
       ? `${chat.members.length} members · ${chat.members.map((m) => (m.id === state.me.id ? 'you' : m.username)).join(', ')}`
       : 'Direct message';
-  $('#chat-menu-btn').classList.toggle('hidden', !!chat.isSelf);
+
   // Click the name or picture at the top: someone's profile, or the group's info.
   $('#chat-header-who').classList.add('clickable');
   $('#chat-header-who').title = chat.isGroup ? 'Group info' : chat.isSelf ? 'View your profile' : `View ${chatName(chat)}'s profile`;
@@ -561,6 +586,7 @@ $('#chat-menu-btn').addEventListener('click', () => {
   if (chat.isGroup) {
     openSheet(chat.name, [
       pinMenuItem(chat),
+      ['🗂️ Media, files & links', () => openShared(chat.id)],
       ['ℹ️ Group info', () => openGroupInfo(chat.id)],
       ['🖼️ Change group photo', () => pickGroupPhoto(chat.id)],
       ['✎ Rename group', () => openGroupInfo(chat.id, 'name')],
@@ -569,13 +595,15 @@ $('#chat-menu-btn').addEventListener('click', () => {
     ]);
   } else {
     const other = chat.members.find((m) => m.id !== state.me.id);
-    openSheet(chatName(chat), [pinMenuItem(chat), ['👤 View profile', () => openProfile(other?.id)]]);
+    if (chat.isSelf) return openSheet(chatName(chat), [['🗂️ Media, files & links', () => openShared(chat.id)]]);
+    openSheet(chatName(chat), [pinMenuItem(chat), ['🗂️ Media, files & links', () => openShared(chat.id)], ['👤 View profile', () => openProfile(other?.id)]]);
   }
 });
 
 async function openChat(id) {
   if (!state.chats.has(id)) return;
   if (state.activeId !== id) {
+    stopRecording(true);
     cancelEdit();
     clearAttachment();
   }
@@ -601,6 +629,7 @@ async function openChat(id) {
 }
 
 function closeChat() {
+  stopRecording(true);
   cancelEdit();
   clearAttachment();
   state.activeId = null;
@@ -656,7 +685,7 @@ function renderMessages(mode = 'auto') {
   let lastDay = null;
   let lastSender = null;
   let lastTime = 0;
-  for (const m of msgs) {
+  for (const m of groupMessages(msgs)) {
     const day = new Date(m.createdAt).toDateString();
     if (day !== lastDay) {
       nodes.push(el('div', { class: 'day-sep' }, el('span', { text: fmtDay(m.createdAt) })));
@@ -667,7 +696,7 @@ function renderMessages(mode = 'auto') {
     const first = m.senderId !== lastSender || m.createdAt - lastTime > 5 * 60 * 1000;
     lastSender = m.senderId;
     lastTime = m.createdAt;
-    nodes.push(renderMessage(m, mine, first, chat.isGroup));
+    nodes.push(m.album ? renderAlbum(m, mine, first, chat.isGroup) : renderMessage(m, mine, first, chat.isGroup));
   }
   if (!msgs.length) {
     const hint = chat.isSelf
@@ -682,8 +711,36 @@ function renderMessages(mode = 'auto') {
   else if (mode === 'older') box.scrollTop = box.scrollHeight - prevHeight + prevTop;
 }
 
-function mediaElement(m) {
+// Photos/videos sent together (same album id, same person) become one album item.
+// Several deleted messages in a row from one person become one "deleted" line.
+function groupMessages(msgs) {
+  const out = [];
+  for (const m of msgs) {
+    const prev = out[out.length - 1];
+    const albumId = !m.deleted && m.media?.album;
+    if (albumId && prev && prev.senderId === m.senderId && (prev.album?.id === albumId || prev.media?.album === albumId)) {
+      if (!prev.album) out[out.length - 1] = { ...prev, album: { id: albumId, items: [prev] } };
+      const a = out[out.length - 1];
+      a.album.items.push(m);
+      a.createdAt = m.createdAt; // the album shows the time of its last photo
+      continue;
+    }
+    if (m.deleted && prev?.deleted && prev.senderId === m.senderId && m.createdAt - prev.createdAt < 60_000) {
+      out[out.length - 1] = { ...prev, deletedCount: (prev.deletedCount || 1) + 1, createdAt: m.createdAt };
+      continue;
+    }
+    out.push(m);
+  }
+  return out;
+}
+
+// What the full-screen viewer can show: photos and videos.
+const viewable = (m) => !m.deleted && (m.media?.kind === 'image' || m.media?.kind === 'video');
+
+function mediaElement(m, gallery) {
   const { media } = m;
+  if (media.kind === 'voice') return voicePlayer(m);
+  if (media.kind === 'document') return documentCard(m);
   if (media.kind === 'video') {
     const v = el('video', { class: 'media-video', src: media.url, controls: true, preload: 'metadata', playsinline: true });
     retryOnAuthError(v);
@@ -695,7 +752,10 @@ function mediaElement(m) {
     const box = $('#messages');
     if (box.scrollHeight - box.scrollTop - box.clientHeight < 400) box.scrollTop = box.scrollHeight;
   });
-  img.addEventListener('click', () => openLightbox(media.url));
+  img.addEventListener('click', () => {
+    const items = gallery || [m];
+    openViewer(items, items.indexOf(m));
+  });
   retryOnAuthError(img);
   return img;
 }
@@ -711,28 +771,122 @@ function retryOnAuthError(node) {
   );
 }
 
+/* ---------- documents ---------- */
+const DOC_ICONS = { pdf: '📕', doc: '📘', docx: '📘', odt: '📘', rtf: '📘', xls: '📗', xlsx: '📗', ods: '📗', csv: '📗', ppt: '📙', pptx: '📙', odp: '📙', zip: '🗜️' };
+const docExt = (name) => (/\.([a-z0-9]+)$/i.exec(name || '')?.[1] || '').toLowerCase();
+function documentCard(m) {
+  const { media } = m;
+  const ext = docExt(media.name);
+  return el('a', {
+    class: 'doc-card', href: media.url, download: media.name, title: `Download ${media.name}`,
+    onclick: (e) => downloadDocument(e, m.chatId, media),
+  },
+  el('span', { class: 'doc-icon', text: DOC_ICONS[ext] || '📄' }),
+  el('span', { class: 'doc-info' }, el('span', { class: 'doc-name', text: media.name }), el('span', { class: 'doc-size', text: `${ext.toUpperCase() || 'FILE'} · ${fmtSize(media.size)}` })),
+  el('span', { class: 'doc-dl', 'aria-hidden': 'true', text: '⬇' }));
+}
+// In the Android app the phone's browser does the download, with a short-lived link (it isn't logged in).
+async function downloadDocument(e, chatId, media) {
+  if (!appUa) return; // browsers: the normal download link works
+  e.preventDefault();
+  try {
+    const file = media.url.split('/').pop();
+    const { url } = await api(`/media-link/${chatId}/${encodeURIComponent(file)}`);
+    location.href = url;
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+/* ---------- voice messages ---------- */
+let playingAudio = null;
+function voicePlayer(m) {
+  const { media } = m;
+  const audio = el('audio', { src: media.url, preload: 'none' });
+  retryOnAuthError(audio);
+  const total = media.duration || 0;
+  const btn = el('button', { type: 'button', class: 'voice-play', 'aria-label': 'Play voice message', text: '▶' });
+  const fill = el('span', { class: 'voice-fill' });
+  const track = el('span', { class: 'voice-track' }, fill);
+  const time = el('span', { class: 'voice-time', text: fmtDuration(total) });
+  const known = () => (Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : total);
+  const update = () => {
+    const d = known();
+    fill.style.width = d ? `${Math.min(100, (audio.currentTime / d) * 100)}%` : '0%';
+    time.textContent = audio.paused && !audio.currentTime ? fmtDuration(total) : fmtDuration(audio.currentTime);
+  };
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (audio.paused) {
+      if (playingAudio && playingAudio !== audio) playingAudio.pause(); // one at a time
+      playingAudio = audio;
+      audio.play().catch(() => toast("Couldn't play this voice message", true));
+    } else audio.pause();
+  });
+  track.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const d = known();
+    if (!d) return;
+    const r = track.getBoundingClientRect();
+    audio.currentTime = Math.max(0, Math.min(d, ((e.clientX - r.left) / r.width) * d));
+    update();
+  });
+  audio.addEventListener('play', () => { btn.textContent = '❚❚'; btn.setAttribute('aria-label', 'Pause'); });
+  audio.addEventListener('pause', () => { btn.textContent = '▶'; btn.setAttribute('aria-label', 'Play voice message'); });
+  audio.addEventListener('ended', () => { audio.currentTime = 0; update(); });
+  audio.addEventListener('timeupdate', update);
+  return el('div', { class: 'voice' }, btn, track, time, audio);
+}
+
+/* ---------- albums: several photos/videos sent together ---------- */
+function renderAlbum(a, mine, first, isGroup) {
+  const items = a.album.items;
+  const shown = items.slice(0, 4);
+  const captionMsg = items.find((m) => m.content) || items[0];
+  const grid = el('div', { class: `album n${shown.length}` },
+    ...shown.map((m, i) => {
+      const tile = el('button', { type: 'button', class: 'album-tile', 'aria-label': `Open ${m.media.kind === 'video' ? 'video' : 'photo'} ${i + 1} of ${items.length}` });
+      if (m.media.kind === 'video') {
+        tile.append(el('video', { src: m.media.url, preload: 'metadata', muted: true, playsinline: true }), el('span', { class: 'attach-play', text: '▶' }));
+      } else {
+        const img = el('img', { src: m.media.url, alt: '', loading: 'lazy' });
+        retryOnAuthError(img);
+        tile.append(img);
+      }
+      if (i === 3 && items.length > 4) tile.append(el('span', { class: 'album-more', text: `+${items.length - 4}` }));
+      tile.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openViewer(items, i);
+      });
+      return tile;
+    }));
+  // The rest of the bubble (caption, time, menu) works like a normal message, for the caption message.
+  const node = renderMessage({ ...captionMsg, createdAt: a.createdAt, media: null, albumGrid: grid, albumItems: items }, mine, first, isGroup);
+  return node;
+}
+
 function renderMessage(m, mine, first, isGroup) {
   const meta = fmtTime(m.createdAt) + (m.editedAt && !m.deleted ? ' · edited' : '');
   const bubble = el(
     'div',
-    { class: `bubble${m.media ? ' has-media' : ''}`, title: new Date(m.createdAt).toLocaleString() },
-    m.media ? mediaElement(m) : null,
+    { class: `bubble${m.media || m.albumGrid ? ' has-media' : ''}${m.media ? ` kind-${m.media.kind}` : ''}`, title: new Date(m.createdAt).toLocaleString() },
+    m.albumGrid || (m.media ? mediaElement(m, viewableIn(m.chatId)) : null),
     m.deleted
-      ? el('div', { class: 'text deleted', text: '🚫 This message was deleted' })
+      ? el('div', { class: 'text deleted', text: m.deletedCount > 1 ? `🚫 ${m.deletedCount} messages were deleted` : '🚫 This message was deleted' })
       : m.content
-        ? el('div', { class: 'text', text: m.content })
+        ? el('div', { class: 'text' }, ...linkify(m.content))
         : null,
     el('div', { class: 'meta', text: meta }),
   );
   if (!m.deleted) {
     // Right-click (desktop) or long-press (Android) opens the message menu; on phones a simple tap does too.
     bubble.addEventListener('contextmenu', (e) => {
-      if (e.target.closest('img, video')) return;
+      if (e.target.closest('img, video, audio')) return;
       e.preventDefault();
       openMessageSheet(m, mine);
     });
     bubble.addEventListener('click', (e) => {
-      if (touchUI.matches && !e.target.closest('img, video, a')) openMessageSheet(m, mine);
+      if (touchUI.matches && !e.target.closest('img, video, a, button')) openMessageSheet(m, mine);
     });
   }
   const actions =
@@ -740,7 +894,7 @@ function renderMessage(m, mine, first, isGroup) {
       ? el(
           'div',
           { class: 'msg-actions' },
-          el('button', { title: m.media ? 'Edit caption' : 'Edit', 'aria-label': 'Edit message', text: '✎', onclick: () => startEdit(m) }),
+          m.media?.kind === 'voice' ? null : el('button', { title: m.media || m.albumItems ? 'Edit caption' : 'Edit', 'aria-label': 'Edit message', text: '✎', onclick: () => startEdit(m) }),
           el('button', { class: 'del', title: 'Delete', 'aria-label': 'Delete message', text: '🗑', onclick: () => removeMessage(m) }),
         )
       : null;
@@ -774,12 +928,16 @@ function openMessageSheet(m, mine) {
       }
     }]);
   }
+  if (m.media?.kind === 'document') items.push(['⬇ Download', () => {
+    const a = documentCard(m);
+    a.click();
+  }]);
   if (mine) {
-    items.push([m.media ? '✎ Edit caption' : '✎ Edit', () => startEdit(m)]);
-    items.push(['🗑 Delete', () => removeMessage(m), 'danger']);
+    if (m.media?.kind !== 'voice') items.push([m.media || m.albumItems ? '✎ Edit caption' : '✎ Edit', () => startEdit(m)]);
+    items.push([m.albumItems ? `🗑 Delete all ${m.albumItems.length}` : '🗑 Delete', () => removeMessage(m), 'danger']);
   }
   if (!items.length) return;
-  openSheet(m.content || (m.media?.kind === 'video' ? '🎬 Video' : '📷 Photo'), items);
+  openSheet(m.content || (m.albumItems ? `🖼️ ${m.albumItems.length} photos/videos` : messagePreview(m)), items);
 }
 
 // Bottom menu (centred on big screens). items: [label, action, 'danger'?]
@@ -812,6 +970,8 @@ function applyMessage(msg, isNew = false) {
   if (isNew && msg.senderId !== state.me.id && !viewing) {
     state.unread.set(msg.chatId, (state.unread.get(msg.chatId) || 0) + 1);
   }
+  // In the Android app in the background the phone's notification already makes a sound.
+  if (isNew && msg.senderId !== state.me.id && !(appUa && document.hidden)) playSound(viewing ? 'soft' : 'chime');
   if (state.activeId === msg.chatId) renderMessages(isNew && msg.senderId === state.me.id ? 'bottom' : 'auto');
   if (state.editingId === msg.id && msg.deleted) cancelEdit();
   renderChatList();
@@ -824,14 +984,61 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-/* ---------- lightbox ---------- */
-function openLightbox(url) {
-  $('#lightbox-img').src = url;
-  $('#lightbox').showModal();
+/* ---------- full-screen viewer: swipe / arrows between photos & videos ---------- */
+// All photos/videos of a chat that are loaded, oldest first (single photos open inside this list).
+function viewableIn(chatId) {
+  return (state.messages.get(chatId) || []).filter(viewable);
 }
-$('#lightbox').addEventListener('click', (e) => {
-  if (e.target.id !== 'lightbox-img') $('#lightbox').close();
+const viewer = { items: [], i: 0 };
+function openViewer(items, index) {
+  viewer.items = items.filter(viewable);
+  viewer.i = Math.max(0, viewer.items.indexOf(items[index]));
+  showViewerItem();
+  if (!$('#lightbox').open) $('#lightbox').showModal();
+}
+function showViewerItem() {
+  const m = viewer.items[viewer.i];
+  if (!m) return;
+  const stage = $('#viewer-stage');
+  stage.querySelector('video')?.pause();
+  const node = m.media.kind === 'video'
+    ? el('video', { src: m.media.url, controls: true, autoplay: true, playsinline: true })
+    : el('img', { src: m.media.url, alt: m.content || 'Photo' });
+  retryOnAuthError(node);
+  stage.replaceChildren(node, m.content ? el('div', { class: 'viewer-caption', text: m.content }) : '');
+  const many = viewer.items.length > 1;
+  $('#viewer-count').textContent = many ? `${viewer.i + 1} / ${viewer.items.length}` : '';
+  $('#viewer-prev').classList.toggle('hidden', !many || viewer.i === 0);
+  $('#viewer-next').classList.toggle('hidden', !many || viewer.i === viewer.items.length - 1);
+}
+function stepViewer(d) {
+  const next = viewer.i + d;
+  if (next < 0 || next >= viewer.items.length) return;
+  viewer.i = next;
+  showViewerItem();
+}
+$('#viewer-prev').addEventListener('click', () => stepViewer(-1));
+$('#viewer-next').addEventListener('click', () => stepViewer(1));
+$('#lightbox').addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft') stepViewer(-1);
+  else if (e.key === 'ArrowRight') stepViewer(1);
 });
+$('#lightbox').addEventListener('click', (e) => {
+  if (e.target.id === 'lightbox' || e.target.id === 'viewer-stage') $('#lightbox').close();
+});
+$('#lightbox').addEventListener('close', () => {
+  $('#viewer-stage video')?.pause();
+  $('#viewer-stage').replaceChildren();
+});
+// Swipe left/right on phones.
+let swipeX = null;
+$('#viewer-stage').addEventListener('touchstart', (e) => { swipeX = e.touches.length === 1 ? e.touches[0].clientX : null; }, { passive: true });
+$('#viewer-stage').addEventListener('touchend', (e) => {
+  if (swipeX == null) return;
+  const dx = e.changedTouches[0].clientX - swipeX;
+  swipeX = null;
+  if (Math.abs(dx) > 50) stepViewer(dx < 0 ? 1 : -1);
+}, { passive: true });
 
 /* ---------- composer: send, edit, attachments ---------- */
 const composer = $('#composer');
@@ -926,17 +1133,23 @@ function cancelEdit() {
 $('#cancel-edit').addEventListener('click', cancelEdit);
 
 function removeMessage(m) {
+  const all = m.albumItems || [m];
+  const what = m.albumItems ? `All ${all.length} photos/videos` : m.media ? { voice: 'The voice message', document: 'The document' }[m.media.kind] || 'The photo/video' : 'The message';
   confirmAction({
-    action: 'Delete message',
-    detail: m.media ? 'The photo/video will be deleted for everyone in this chat.' : 'The message will be deleted for everyone in this chat.',
+    action: m.albumItems ? 'Delete album' : 'Delete message',
+    detail: `${what} will be deleted for everyone in this chat.`,
     run: async () => {
-      const { message } = await api(`/messages/${m.id}`, { method: 'DELETE' });
-      applyMessage(message);
+      for (const x of all) {
+        const { message } = await api(`/messages/${x.id}`, { method: 'DELETE' });
+        applyMessage(message);
+      }
     },
   });
 }
 
-/* ---------- attachments: up to 10 photos/videos per send ---------- */
+/* ---------- attachments: up to 10 photos/videos/documents per send ---------- */
+const DOC_EXTS = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf', 'zip', 'txt', 'csv', 'md'];
+const LIMIT_DOC = 25 * 1024 * 1024;
 const MAX_FILES = 10;
 $('#attach-btn').addEventListener('click', () => $('#file-input').click());
 $('#file-input').addEventListener('change', (e) => {
@@ -948,7 +1161,7 @@ $('#attach-remove').addEventListener('click', clearAttachment);
 
 // Paste screenshots straight into the message box.
 input.addEventListener('paste', (e) => {
-  const files = [...(e.clipboardData?.files || [])].filter((f) => /^(image|video)\//.test(f.type));
+  const files = [...(e.clipboardData?.files || [])];
   if (files.length) {
     e.preventDefault();
     addAttachments(files);
@@ -982,14 +1195,23 @@ function addAttachments(files) {
   cancelEdit();
   for (const file of files) {
     if (state.attachments.length >= MAX_FILES) {
-      toast(`You can send up to ${MAX_FILES} photos/videos at once`, true);
+      toast(`You can send up to ${MAX_FILES} files at once`, true);
       break;
     }
     const isImage = file.type.startsWith('image/');
     const isVideo = file.type.startsWith('video/');
     const name = file.name || (isImage ? 'Photo' : 'File');
-    if (!isImage && !isVideo) {
-      toast(`"${name}" isn't a photo or video`, true);
+    const isDoc = !isImage && !isVideo && DOC_EXTS.includes(docExt(name));
+    if (!isImage && !isVideo && !isDoc) {
+      toast(`"${name}" can't be sent. Photos, videos and documents (PDF, Word, Excel, PowerPoint, TXT, CSV, ZIP…) work.`, true);
+      continue;
+    }
+    if (isDoc && file.size > LIMIT_DOC) {
+      toast(`Documents can be at most 25 MB ("${name}" is ${fmtSize(file.size)})`, true);
+      continue;
+    }
+    if (isDoc) {
+      state.attachments.push({ file, url: '', isImage: false, isDoc: true });
       continue;
     }
     if (isVideo && file.size > LIMIT_VIDEO) {
@@ -1008,7 +1230,7 @@ function addAttachments(files) {
 
 function removeAttachment(item) {
   if (state.uploading) return;
-  URL.revokeObjectURL(item.url);
+  if (item.url) URL.revokeObjectURL(item.url);
   state.attachments = state.attachments.filter((a) => a !== item);
   renderAttachments();
 }
@@ -1022,8 +1244,9 @@ function renderAttachments() {
       el(
         'div',
         { class: 'attach-item' },
-        a.isImage ? el('img', { src: a.url, alt: '' }) : el('video', { src: a.url, muted: true, preload: 'metadata' }),
-        a.isImage ? null : el('span', { class: 'attach-play', text: '▶' }),
+        a.isDoc ? el('span', { class: 'attach-doc', title: a.file.name }, el('span', { text: DOC_ICONS[docExt(a.file.name)] || '📄' }), el('small', { text: docExt(a.file.name).toUpperCase() }))
+          : a.isImage ? el('img', { src: a.url, alt: '' }) : el('video', { src: a.url, muted: true, preload: 'metadata' }),
+        a.isImage || a.isDoc ? null : el('span', { class: 'attach-play', text: '▶' }),
         el('button', {
           type: 'button', class: 'attach-x', title: 'Remove', 'aria-label': 'Remove', text: '×',
           disabled: state.uploading, onclick: () => removeAttachment(a),
@@ -1033,10 +1256,12 @@ function renderAttachments() {
   );
   if (!list.length) return;
   const photos = list.filter((a) => a.isImage).length;
-  const videos = list.length - photos;
+  const docs = list.filter((a) => a.isDoc).length;
+  const videos = list.length - photos - docs;
   const parts = [];
   if (photos) parts.push(`${photos} photo${photos > 1 ? 's' : ''}`);
   if (videos) parts.push(`${videos} video${videos > 1 ? 's' : ''}`);
+  if (docs) parts.push(docs === 1 ? list.find((a) => a.isDoc).file.name : `${docs} documents`);
   $('#attach-name').textContent = parts.join(' + ');
   const total = list.reduce((n, a) => n + a.file.size, 0);
   $('#attach-size').textContent = `${fmtSize(total)}${list.length < MAX_FILES ? ' · 📎 to add more' : ''}`;
@@ -1044,7 +1269,7 @@ function renderAttachments() {
 
 function clearAttachment() {
   if (state.uploading) return;
-  for (const a of state.attachments) URL.revokeObjectURL(a.url);
+  for (const a of state.attachments) if (a.url) URL.revokeObjectURL(a.url);
   state.attachments = [];
   $('#upload-progress').classList.add('hidden');
   renderAttachments();
@@ -1092,13 +1317,15 @@ function xhrUpload(url, formData, onProgress) {
 }
 
 // Upload one file as one message. Returns the message, or null if the login ended.
-async function uploadOne(chatId, file, caption, onProgress) {
+// extra: { album } for photos/videos sent together, { kind: 'voice', duration } for voice messages.
+async function uploadOne(chatId, file, caption, onProgress, extra = {}) {
   if (file.type.startsWith('image/')) file = await prepareImage(file);
   if (file.type.startsWith('image/') && file.size > LIMIT_IMAGE) throw new Error('Photos can be at most 10 MB');
   const form = () => {
     const f = new FormData();
-    f.append('file', file, file.name || 'upload');
     f.append('caption', caption);
+    for (const [k, v] of Object.entries(extra)) f.append(k, String(v));
+    f.append('file', file, file.name || 'upload'); // last: the server reads the other fields first
     return f;
   };
   const url = `/api/chats/${chatId}/media`;
@@ -1112,9 +1339,12 @@ async function uploadOne(chatId, file, caption, onProgress) {
   return res.data.message;
 }
 
-// Sends each photo/video as its own message, in order. The caption goes with the first one.
+// Sends each file as its own message, in order. The caption goes with the first one.
+// Two or more photos/videos share an album id, so they show as one album.
 async function sendAttachments(chatId, caption) {
   const items = [...state.attachments];
+  const visual = items.filter((a) => !a.isDoc);
+  const album = visual.length > 1 ? crypto.randomUUID() : null;
   state.uploading = true;
   const sendBtn = $('#send-btn');
   sendBtn.disabled = true;
@@ -1130,10 +1360,10 @@ async function sendAttachments(chatId, caption) {
       $('#attach-size').textContent = items.length > 1 ? `Sending ${i + 1} of ${items.length}…` : 'Sending…';
       const message = await uploadOne(chatId, a.file, sent === 0 ? caption : '', (p) => {
         bar.style.width = `${Math.round(((i + p) / items.length) * 100)}%`;
-      });
+      }, album && !a.isDoc ? { album } : {});
       if (!message) return;
       sent++;
-      URL.revokeObjectURL(a.url);
+      if (a.url) URL.revokeObjectURL(a.url);
       state.attachments = state.attachments.filter((x) => x !== a);
       if (sent === 1) {
         input.value = '';
@@ -1152,6 +1382,77 @@ async function sendAttachments(chatId, caption) {
     renderAttachments();
   }
 }
+
+/* ---------- voice messages: 🎤 → record → Send ---------- */
+const MAX_VOICE_SEC = 5 * 60;
+const rec = { recorder: null, stream: null, chunks: [], start: 0, timer: null, cancelled: false, chatId: null };
+function voiceMime() {
+  for (const t of ['audio/webm;codecs=opus', 'audio/ogg;codecs=opus', 'audio/mp4', 'audio/webm'])
+    if (window.MediaRecorder?.isTypeSupported?.(t)) return t;
+  return '';
+}
+function showRecording(on) {
+  $('#rec-bar').classList.toggle('hidden', !on);
+  composer.classList.toggle('hidden', on);
+}
+async function startRecording() {
+  if (rec.recorder || state.uploading || !state.activeId) return;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast("This browser can't record voice messages", true);
+  try {
+    rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+  } catch (err) {
+    const denied = err?.name === 'NotAllowedError' || err?.name === 'SecurityError';
+    return toast(denied ? 'Allow the microphone to record voice messages (in the browser or phone settings)' : 'No microphone found', true);
+  }
+  const mimeType = voiceMime();
+  rec.recorder = new MediaRecorder(rec.stream, mimeType ? { mimeType, audioBitsPerSecond: 32000 } : undefined);
+  rec.chunks = [];
+  rec.cancelled = false;
+  rec.chatId = state.activeId;
+  rec.recorder.addEventListener('dataavailable', (e) => e.data.size && rec.chunks.push(e.data));
+  rec.recorder.addEventListener('stop', finishRecording);
+  rec.recorder.start(1000);
+  rec.start = Date.now();
+  $('#rec-time').textContent = '0:00';
+  rec.timer = setInterval(() => {
+    const sec = (Date.now() - rec.start) / 1000;
+    $('#rec-time').textContent = fmtDuration(sec);
+    if (sec >= MAX_VOICE_SEC) stopRecording(false); // max length: sends what you have
+  }, 250);
+  showRecording(true);
+}
+function stopRecording(cancel) {
+  if (!rec.recorder) return;
+  rec.cancelled = cancel;
+  clearInterval(rec.timer);
+  if (rec.recorder.state !== 'inactive') rec.recorder.stop();
+}
+async function finishRecording() {
+  const duration = Math.round((Date.now() - rec.start) / 1000);
+  const type = rec.recorder.mimeType || 'audio/webm';
+  rec.stream?.getTracks().forEach((t) => t.stop());
+  const { chunks, cancelled, chatId } = rec;
+  Object.assign(rec, { recorder: null, stream: null, chunks: [], timer: null });
+  showRecording(false);
+  if (cancelled) return;
+  if (duration < 1 || !chunks.length) return toast('Hold on a little longer: that recording was too short', true);
+  const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'weba';
+  const file = new File(chunks, `voice-message.${ext}`, { type: type.split(';')[0] });
+  state.uploading = true;
+  $('#voice-btn').disabled = true;
+  try {
+    const message = await uploadOne(chatId, file, '', () => {}, { kind: 'voice', duration });
+    if (message) applyMessage(message, true);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    state.uploading = false;
+    $('#voice-btn').disabled = false;
+  }
+}
+$('#voice-btn').addEventListener('click', startRecording);
+$('#rec-send').addEventListener('click', () => stopRecording(false));
+$('#rec-cancel').addEventListener('click', () => stopRecording(true));
 
 /* ===================== Friends ===================== */
 async function loadFriends() {
@@ -1184,8 +1485,13 @@ async function friendAction(fn) {
 }
 
 function renderFriends() {
-  const { friends, incoming, outgoing } = state.friends;
-  const emptyLi = (text) => el('li', { class: 'empty', text });
+  if (!state.friends) return;
+  const searching = !!$('#friend-search').value.trim();
+  const friends = state.friends.friends.filter(friendMatch);
+  const incoming = state.friends.incoming.filter(friendMatch);
+  const outgoing = state.friends.outgoing.filter(friendMatch);
+  const emptyLi = (text) => el('li', { class: 'empty', text: searching ? 'Nobody with that name' : text });
+  $('#friend-search').classList.toggle('hidden', state.friends.friends.length + state.friends.incoming.length + state.friends.outgoing.length < 2);
 
   $('#incoming-list').replaceChildren(
     ...(incoming.length
@@ -1501,6 +1807,9 @@ function renderSettingsProfile() {
   const removeBtn = $('#remove-avatar-btn');
   removeBtn.disabled = !state.me.hasAvatar;
   removeBtn.title = state.me.hasAvatar ? '' : "You haven't added a photo yet";
+  renderUsernameForm();
+  renderBackgroundOptions();
+  $('#sound-toggle').checked = soundOn();
 }
 
 /* ---------- About me ---------- */
@@ -1824,6 +2133,15 @@ function handleEvent(ev) {
         renderChatList();
       }
       break;
+    case 'user:renamed':
+      applyRename(ev.userId, ev.username);
+      break;
+    case 'background:update':
+      state.me.chatBackground = ev.background;
+      state.bgVersion = ev.v;
+      applyBackground();
+      if (settingsDialog.open) renderBackgroundOptions();
+      break;
     case 'profile:update':
       if (ev.userId === state.me.id) api('/me').then(({ user }) => (state.me.about = user.about)).catch(() => {});
       if (profileShownId === ev.userId && $('#profile-dialog').open) openProfile(ev.userId);
@@ -2004,6 +2322,242 @@ async function refreshMe() {
     /* ignore */
   }
 }
+
+/* ===================== Sounds (made in the browser, no sound files) ===================== */
+const soundOn = () => localStorage.getItem('vm-sound') !== 'off';
+let audioCtx = null;
+function getAudio() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    audioCtx = new AC();
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+  return audioCtx;
+}
+// Browsers only allow sound after you've touched the page once.
+['pointerdown', 'keydown'].forEach((t) => document.addEventListener(t, () => getAudio(), { once: true, capture: true }));
+function tone(ctx, freq, start, length, volume) {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(freq, start);
+  gain.gain.setValueAtTime(0.0001, start);
+  gain.gain.exponentialRampToValueAtTime(volume, start + 0.015);
+  gain.gain.exponentialRampToValueAtTime(0.0001, start + length);
+  osc.connect(gain).connect(ctx.destination);
+  osc.start(start);
+  osc.stop(start + length + 0.05);
+}
+// 'chime': a new message in another chat (two notes going up). 'soft': in the chat you're looking at.
+function playSound(kind) {
+  if (!soundOn()) return;
+  const ctx = getAudio();
+  if (!ctx || ctx.state !== 'running') return;
+  const t = ctx.currentTime + 0.01;
+  if (kind === 'chime') {
+    tone(ctx, 880, t, 0.22, 0.16);
+    tone(ctx, 1318.5, t + 0.11, 0.32, 0.13);
+  } else {
+    tone(ctx, 660, t, 0.12, 0.07);
+  }
+}
+$('#sound-toggle').addEventListener('change', (e) => {
+  localStorage.setItem('vm-sound', e.target.checked ? 'on' : 'off');
+  if (e.target.checked) playSound('chime'); // a preview
+});
+
+/* ===================== Search your friends ===================== */
+$('#friend-search').addEventListener('input', () => renderFriends());
+const friendMatch = (u) => {
+  const qy = $('#friend-search').value.trim().toLowerCase();
+  return !qy || u.username.toLowerCase().includes(qy);
+};
+
+/* ===================== Change your username ===================== */
+const USERNAME_DAYS = 30;
+function nextUsernameChange() {
+  const at = state.me?.usernameChangedAt;
+  return at ? at + USERNAME_DAYS * 24 * 60 * 60 * 1000 : 0;
+}
+function renderUsernameForm() {
+  const f = $('#username-form');
+  const wait = nextUsernameChange() > Date.now();
+  $('#username-hint').textContent = wait
+    ? `You changed your username recently. Next change possible on ${new Date(nextUsernameChange()).toLocaleDateString()}.`
+    : `Your friends and chats stay the same. You can change it once every ${USERNAME_DAYS} days.`;
+  f.username.disabled = f.password.disabled = wait;
+  if (!f.username.value) f.username.placeholder = state.me.username;
+  updateUsernameButton();
+}
+function updateUsernameButton() {
+  const f = $('#username-form');
+  const name = f.username.value.trim();
+  $('#username-submit').disabled =
+    nextUsernameChange() > Date.now() || !/^[a-zA-Z0-9_]{3,20}$/.test(name) || name === state.me.username || !f.password.value;
+}
+$('#username-form').addEventListener('input', () => {
+  $('#username-error').textContent = '';
+  updateUsernameButton();
+});
+$('#username-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  updateUsernameButton();
+  if ($('#username-submit').disabled) return;
+  const username = f.username.value.trim();
+  confirmAction({
+    action: 'Change username',
+    detail: `Your username becomes "${username}". You can't change it again for ${USERNAME_DAYS} days. Your friends and chats stay the same.`,
+    run: async () => {
+      try {
+        const { user } = await api('/me/username', { method: 'POST', body: { username, password: f.password.value } });
+        f.reset();
+        Object.assign(state.me, user, { usernameChangedAt: Date.now() });
+        applyRename(state.me.id, user.username);
+        renderSettingsProfile();
+        toast(`You're now ${user.username} ✨`);
+      } catch (err) {
+        $('#username-error').textContent = err.message;
+      }
+    },
+  });
+});
+// Someone (maybe you) has a new name: update everything already on screen.
+function applyRename(userId, username) {
+  if (state.me.id === userId) {
+    state.me.username = username;
+    renderMe();
+  }
+  for (const chat of state.chats.values()) for (const m of chat.members || []) if (m.id === userId) m.username = username;
+  for (const list of state.messages.values()) for (const m of list) if (m.senderId === userId) m.sender = username;
+  for (const chat of state.chats.values()) if (chat.lastMessage?.senderId === userId) chat.lastMessage.sender = username;
+  for (const k of ['friends', 'incoming', 'outgoing']) for (const u of state.friends?.[k] || []) if (u.id === userId) u.username = username;
+  renderChatList();
+  renderFriends();
+  if (state.activeId) {
+    renderChatHeader();
+    renderMessages('keep');
+  }
+}
+
+/* ===================== Chat background ===================== */
+const BACKGROUNDS = [
+  ['default', 'Default'], ['dots', 'Dots'], ['sunset', 'Sunset'], ['ocean', 'Ocean'], ['mint', 'Mint'],
+  ['bubbles', 'Bubbles'], ['grid', 'Grid'], ['night', 'Night sky'], ['lavender', 'Lavender'],
+];
+function applyBackground() {
+  const bg = state.me?.chatBackground || 'default';
+  const box = $('#messages');
+  box.className = `messages bg-${bg}`;
+  box.style.backgroundImage = bg === 'custom' ? `url("/api/me/background/photo?v=${state.bgVersion || 1}")` : '';
+}
+function renderBackgroundOptions() {
+  const current = state.me.chatBackground || 'default';
+  const swatch = (id, label, extra = {}) =>
+    el('button', {
+      type: 'button', role: 'radio', 'aria-checked': String(current === id), title: label,
+      class: `bg-swatch bg-${id}${current === id ? ' active' : ''}`, ...extra,
+    }, el('span', { class: 'bg-label', text: label }));
+  $('#bg-options').replaceChildren(
+    ...BACKGROUNDS.map(([id, label]) => swatch(id, label, { onclick: () => setBackground(id) })),
+    swatch('custom', current === 'custom' ? 'Your photo ✎' : '＋ Your photo', {
+      onclick: () => $('#bg-input').click(),
+      style: current === 'custom' ? `background-image:url("/api/me/background/photo?v=${state.bgVersion || 1}")` : '',
+    }),
+  );
+}
+async function setBackground(id) {
+  try {
+    const { background } = await api('/me/background', { method: 'PUT', body: { background: id } });
+    state.me.chatBackground = background;
+    applyBackground();
+    renderBackgroundOptions();
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+// Your own photo: made smaller (max 1600 px) in the browser, then uploaded.
+$('#bg-input').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * scale);
+    c.height = Math.round(bmp.height * scale);
+    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+    bmp.close();
+    let blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.82));
+    if (blob && blob.size > 1.4 * 1024 * 1024) blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.6));
+    const { background, v } = await api('/me/background/photo', { method: 'PUT', raw: blob, contentType: 'image/jpeg' });
+    state.me.chatBackground = background;
+    state.bgVersion = v;
+    applyBackground();
+    renderBackgroundOptions();
+    toast('Background updated');
+  } catch (err) {
+    toast(err.message || "Couldn't use that picture", true);
+  }
+});
+
+/* ===================== Media, files & links of a chat ===================== */
+let sharedData = null;
+let sharedTab = 'media';
+async function openShared(chatId) {
+  const chat = state.chats.get(chatId);
+  $('#shared-title').textContent = `Shared in ${chat ? chatName(chat) : 'this chat'}`;
+  $('#shared-body').replaceChildren(el('p', { class: 'muted center-note', text: 'Loading…' }));
+  $('#shared-dialog').showModal();
+  try {
+    sharedData = { chatId, ...(await api(`/chats/${chatId}/shared`)) };
+    renderShared();
+  } catch (err) {
+    $('#shared-body').replaceChildren(el('p', { class: 'error', text: err.message }));
+  }
+}
+$$('#shared-tabs button').forEach((b) => b.addEventListener('click', () => {
+  sharedTab = b.dataset.shared;
+  $$('#shared-tabs button').forEach((x) => x.classList.toggle('active', x === b));
+  renderShared();
+}));
+function renderShared() {
+  if (!sharedData) return;
+  for (const b of $$('#shared-tabs button')) {
+    const n = sharedData[b.dataset.shared].length;
+    b.textContent = `${{ media: 'Photos & videos', documents: 'Documents', voice: 'Voice', links: 'Links' }[b.dataset.shared]} (${n})`;
+  }
+  const list = sharedData[sharedTab];
+  const body = $('#shared-body');
+  const empty = { media: 'No photos or videos yet.', documents: 'No documents yet.', voice: 'No voice messages yet.', links: 'No links yet.' }[sharedTab];
+  if (!list.length) return body.replaceChildren(el('p', { class: 'muted center-note spaced', text: empty }));
+  const who = (x) => `${x.senderId === state.me.id ? 'You' : x.sender} · ${fmtShort(x.createdAt)}`;
+  if (sharedTab === 'media') {
+    // Oldest first in the viewer, like in the chat.
+    const asMessages = [...list].reverse().map((x) => ({ id: x.messageId, chatId: sharedData.chatId, senderId: x.senderId, media: x.media, content: x.caption, deleted: false }));
+    body.replaceChildren(el('div', { class: 'shared-grid' }, ...list.map((x) => {
+      const m = asMessages.find((y) => y.id === x.messageId);
+      const tile = el('button', { type: 'button', class: 'album-tile', title: who(x), onclick: () => openViewer(asMessages, asMessages.indexOf(m)) });
+      if (x.media.kind === 'video') tile.append(el('video', { src: x.media.url, preload: 'metadata', muted: true }), el('span', { class: 'attach-play', text: '▶' }));
+      else tile.append(el('img', { src: x.media.url, alt: '', loading: 'lazy' }));
+      return tile;
+    })));
+  } else if (sharedTab === 'documents') {
+    body.replaceChildren(el('ul', { class: 'shared-list' }, ...list.map((x) =>
+      el('li', {}, documentCard({ chatId: sharedData.chatId, media: x.media }), el('span', { class: 'muted small-text', text: who(x) })))));
+  } else if (sharedTab === 'voice') {
+    body.replaceChildren(el('ul', { class: 'shared-list' }, ...list.map((x) =>
+      el('li', {}, voicePlayer({ media: x.media }), el('span', { class: 'muted small-text', text: who(x) })))));
+  } else {
+    body.replaceChildren(el('ul', { class: 'shared-list' }, ...list.map((x) =>
+      el('li', { class: 'shared-link' },
+        el('a', { href: x.url, target: '_blank', rel: 'noopener noreferrer nofollow', text: x.url }),
+        el('span', { class: 'muted small-text', text: who(x) })))));
+  }
+}
+$('#shared-dialog').addEventListener('close', () => $$('#shared-body audio, #shared-body video').forEach((m) => m.pause()));
 
 /* ===================== Rate the app ===================== */
 $('#rate-btn').addEventListener('click', async () => {

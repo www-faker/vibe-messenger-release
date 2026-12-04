@@ -7,7 +7,9 @@ import express from 'express';
 import helmet from 'helmet';
 import { PORT, HOST, ROOT, DATA_DIR, PUBLIC_URL, MAIL_READY } from './src/config.js';
 import { DB_FILE } from './src/db.js';
-import { HttpError, originAllowed, originOf, requireUser, requireActive } from './src/security.js';
+import { HttpError, originAllowed, originOf, requireUser, requireActive, verifyToken, toId } from './src/security.js';
+import { requireMember } from './src/chat-data.js';
+import { getState } from './src/user-state.js';
 import { startAutoEmails } from './src/auto-emails.js';
 import { PUSH_READY, pushProject } from './src/push.js';
 import reviewRoutes from './src/routes/reviews.js';
@@ -17,7 +19,7 @@ import { verifyMailer, mailProvider } from './src/mailer.js';
 import authRoutes from './src/routes/auth.js';
 import accountRoutes from './src/routes/account.js';
 import socialRoutes from './src/routes/social.js';
-import messageRoutes from './src/routes/messages.js';
+import messageRoutes, { sendChatFile, DOWNLOAD_AUDIENCE } from './src/routes/messages.js';
 import groupRoutes from './src/routes/groups.js';
 
 const app = express();
@@ -47,7 +49,7 @@ app.use(
   }),
 );
 app.use((req, res, next) => {
-  res.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  res.set('Permissions-Policy', 'camera=(), microphone=(self), geolocation=(), payment=()'); // microphone: voice messages
   next();
 });
 
@@ -78,6 +80,17 @@ app.get('/download/VibeMessenger.apk', (req, res) => {
   if (!fs.existsSync(APK_FILE)) return res.status(404).type('text').send('The Android app is not available on this server yet.');
   res.set({ 'Content-Type': 'application/vnd.android.package-archive', 'Cache-Control': 'no-cache' });
   res.download(APK_FILE, 'VibeMessenger.apk');
+});
+
+// A document downloaded by the Android app through the phone's browser (link from /api/media-link, valid 10 minutes).
+app.get('/download/file/:chatId/:file', (req, res) => {
+  const p = verifyToken(String(req.query.t || ''), DOWNLOAD_AUDIENCE);
+  const chatId = toId(req.params.chatId);
+  if (!p || p.f !== `${chatId}/${req.params.file}`) throw new HttpError(403, 'This download link expired. Tap the file in the app again.');
+  if (getState(p.id).banned) throw new HttpError(403, 'Banned');
+  requireMember(chatId, p.id); // still in the chat?
+  res.set('Cache-Control', 'no-store');
+  sendChatFile(res, chatId, req.params.file);
 });
 
 // Newest Android app version: the app shows "A new version came out" when it's older.

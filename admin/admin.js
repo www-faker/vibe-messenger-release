@@ -574,7 +574,11 @@ async function filesPage(main) {
     grid.replaceChildren(...(shown.length ? shown.map(fileCard) : [el('p', { class: 'muted', text: 'No files here.' })]));
   };
   const fileCard = (f) => el('div', { class: 'file' },
-    el('div', { class: 'thumb' }, f.kind === 'video' ? el('video', { src: f.url, preload: 'metadata', controls: true, muted: true }) : el('img', { src: f.url, alt: '', loading: 'lazy' })),
+    el('div', { class: `thumb${f.kind === 'voice' || f.kind === 'document' ? ' thumb-icon' : ''}` },
+      f.kind === 'video' ? el('video', { src: f.url, preload: 'metadata', controls: true, muted: true })
+        : f.kind === 'voice' ? el('div', { class: 'thumb-audio' }, el('span', { text: '🎤' }), el('audio', { src: f.url, controls: true, preload: 'none' }))
+        : f.kind === 'document' ? el('span', { class: 'doc-icon', text: '📄' })
+        : el('img', { src: f.url, alt: '', loading: 'lazy' })),
     el('div', { class: 'meta' },
       el('b', { text: f.kind === 'group-photo' ? 'Group photo' : f.originalName || f.name }),
       el('span', { class: 'muted', text: f.chat }),
@@ -590,12 +594,12 @@ async function filesPage(main) {
           toast('File deleted');
           reload();
         }) })));
-  const counts = { all: data.files.length, image: 0, video: 0, 'group-photo': 0, orphan: 0 };
+  const counts = { all: data.files.length, image: 0, video: 0, voice: 0, document: 0, 'group-photo': 0, orphan: 0 };
   for (const f of data.files) {
     counts[f.kind]++;
     if (f.orphan) counts.orphan++;
   }
-  const tabs = el('div', { class: 'tabs' }, ...[['all', 'All'], ['image', 'Photos'], ['video', 'Videos'], ['group-photo', 'Group photos'], ['orphan', 'Unused']].map(([k, label]) =>
+  const tabs = el('div', { class: 'tabs' }, ...[['all', 'All'], ['image', 'Photos'], ['video', 'Videos'], ['voice', 'Voice'], ['document', 'Documents'], ['group-photo', 'Group photos'], ['orphan', 'Unused']].map(([k, label]) =>
     el('button', { class: fileFilter === k ? 'active' : '', text: `${label} (${counts[k]})`, onclick: (e) => {
       fileFilter = k;
       $$('button', tabs).forEach((b) => b.classList.toggle('active', b === e.target));
@@ -609,7 +613,17 @@ async function filesPage(main) {
         toast(`${r.removed} file(s) deleted`);
         reload();
       }) }) : null),
-    el('div', { class: 'card' }, el('h3', { text: 'Photos & videos in chats' }), tabs, grid),
+    el('div', { class: 'card' }, el('h3', { text: 'Files in chats' }), tabs, grid),
+    el('div', { class: 'card' }, el('h3', { text: `Links shared in chats (${data.links.length})` }),
+      data.links.length
+        ? el('div', { class: 'table-wrap' }, el('table', {},
+            el('thead', {}, el('tr', {}, ...['Link', 'Chat', 'From', 'When'].map((h) => el('th', { text: h })))),
+            el('tbody', {}, ...data.links.map((l) => el('tr', {},
+              el('td', { class: 'wrap' }, el('a', { href: l.url, target: '_blank', rel: 'noopener noreferrer', text: l.url })),
+              el('td', { text: l.chat }),
+              el('td', {}, el('a', { href: `#/users/${l.senderId}`, text: l.sender })),
+              el('td', { text: fmtDate(l.sentAt) }))))))
+        : el('p', { class: 'muted', text: 'No links shared yet.' })),
     el('div', { class: 'card' }, el('h3', { text: `Profile photos (${data.avatars.length})` }),
       data.avatars.length
         ? el('div', { class: 'file-grid' }, ...data.avatars.map((a) => el('div', { class: 'file' },

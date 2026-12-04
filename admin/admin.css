@@ -181,3 +181,8 @@ code { background: var(--panel-2); border-radius: 6px; padding: 1px 6px; font-si
 .review-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 4px; }
 .review .foot { display: flex; justify-content: flex-end; }
 .muted.small { font-size: 13px; }
+
+/* voice messages + documents on the Files page */
+.file .thumb-icon { font-size: 48px; }
+.thumb-audio { display: grid; place-items: center; gap: 8px; width: 100%; padding: 0 8px; font-size: 32px; }
+.thumb-audio audio { width: 100%; height: 34px; }

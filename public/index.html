@@ -125,6 +125,7 @@
           <button class="btn primary" type="submit">Add</button>
         </form>
         <p id="friend-msg" class="hint"></p>
+        <input id="friend-search" class="friend-search" type="search" placeholder="🔍 Search your friends" autocomplete="off" aria-label="Search your friends" />
         <h4>Friend requests</h4>
         <ul id="incoming-list" class="list compact"></ul>
         <h4>Sent requests</h4>
@@ -164,7 +165,7 @@
           <button id="load-more" class="btn ghost small load-more hidden">Load older messages</button>
           <div id="message-list"></div>
         </div>
-        <div id="drop-overlay" class="drop-overlay hidden">Drop a photo or video to send it</div>
+        <div id="drop-overlay" class="drop-overlay hidden">Drop photos, videos or documents to send them</div>
 
         <div id="edit-banner" class="edit-banner hidden">
           <span>✎ Editing message</span>
@@ -182,13 +183,25 @@
           </button>
         </div>
         <form id="composer" class="composer">
-          <button id="attach-btn" class="icon-btn attach-btn" type="button" title="Send photos or videos" aria-label="Send photos or videos">
+          <button id="attach-btn" class="icon-btn attach-btn" type="button" title="Send photos, videos or documents" aria-label="Send photos, videos or documents">
             <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>
           </button>
-          <input id="file-input" type="file" accept="image/*,video/*" multiple hidden />
+          <input id="file-input" type="file" accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.zip,.txt,.csv,.md" multiple hidden />
           <textarea id="composer-input" rows="1" maxlength="2000" placeholder="Write a message…"></textarea>
+          <button id="voice-btn" class="icon-btn voice-btn" type="button" title="Record a voice message" aria-label="Record a voice message">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0M12 17v4M8 21h8"/></svg>
+          </button>
           <button id="send-btn" class="btn primary" type="submit">Send</button>
         </form>
+        <div id="rec-bar" class="rec-bar hidden" role="status">
+          <button id="rec-cancel" class="icon-btn" type="button" title="Cancel" aria-label="Cancel recording">
+            <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14"/></svg>
+          </button>
+          <span class="rec-dot" aria-hidden="true"></span>
+          <span id="rec-time" class="rec-time">0:00</span>
+          <span class="rec-hint muted">Recording… (max 5 min)</span>
+          <button id="rec-send" class="btn primary" type="button">Send</button>
+        </div>
       </div>
 
     </main>
@@ -255,8 +268,24 @@
     </section>
 
     <section class="settings-section">
+      <h4>Username</h4>
+      <p class="muted small-text" id="username-hint">Your friends and chats stay the same. You can change it once every 30 days.</p>
+      <form id="username-form" novalidate>
+        <label>New username <input name="username" autocomplete="off" maxlength="20" required /></label>
+        <label>Current password <input name="password" type="password" autocomplete="current-password" maxlength="128" required /></label>
+        <p id="username-error" class="error"></p>
+        <button id="username-submit" class="btn primary small" type="submit" disabled>Change username</button>
+      </form>
+    </section>
+
+    <section class="settings-section">
       <h4>Appearance</h4>
       <button type="button" class="btn ghost" data-theme-toggle>Switch light / dark theme</button>
+      <h5 class="sub-head">Chat background</h5>
+      <div id="bg-options" class="bg-options" role="radiogroup" aria-label="Chat background"></div>
+      <input id="bg-input" type="file" accept="image/*" hidden />
+      <h5 class="sub-head">Sounds</h5>
+      <label class="check-row"><input id="sound-toggle" type="checkbox" /> Play a sound for new messages</label>
     </section>
 
     <section class="settings-section get-app-section hidden">
@@ -386,7 +415,31 @@
     <button type="button" class="icon-btn lightbox-close" data-close aria-label="Close">
       <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
     </button>
-    <img id="lightbox-img" alt="" />
+    <button type="button" id="viewer-prev" class="icon-btn viewer-nav prev" aria-label="Previous">
+      <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
+    <div id="viewer-stage" class="viewer-stage"></div>
+    <button type="button" id="viewer-next" class="icon-btn viewer-nav next" aria-label="Next">
+      <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+    </button>
+    <div id="viewer-count" class="viewer-count"></div>
+  </dialog>
+
+  <!-- Media, documents, voice messages and links of one chat -->
+  <dialog id="shared-dialog" class="dialog wide">
+    <div class="settings-head">
+      <h3 id="shared-title">Shared in this chat</h3>
+      <button type="button" class="icon-btn" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <nav id="shared-tabs" class="shared-tabs">
+      <button data-shared="media" class="active">Photos &amp; videos</button>
+      <button data-shared="documents">Documents</button>
+      <button data-shared="voice">Voice</button>
+      <button data-shared="links">Links</button>
+    </nav>
+    <div id="shared-body" class="shared-body"></div>
   </dialog>
 
   <div id="toast" class="toast hidden" role="status"></div>

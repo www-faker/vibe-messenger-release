@@ -13,7 +13,16 @@ Everything (accounts, messages, photos, videos, profile photos, reviews) is save
 - Sign up with **email + username + password**; log in with either email or username
 - Add friends by username, direct chats, group chats (create, add friends, leave)
 - Send, edit and delete messages. You can also press ↑ in an empty message box to edit your last message.
-- **Photos & videos**: 📎 button, paste or drag & drop (10 MB photos, 25 MB videos; big photos shrink automatically)
+- **Photos & videos**: 📎 button, paste or drag & drop (10 MB photos, 25 MB videos; big photos shrink automatically).
+  Several at once become an **album** (2×2 grid, "+N" on the 4th); tap to open a full-screen viewer and swipe / use arrows between them
+- **Documents**: PDF, Word, Excel, PowerPoint, OpenDocument, TXT, CSV, MD, RTF, ZIP (25 MB). Checked by content, always downloaded (never opened in the page)
+- **Voice messages**: 🎤 button, up to 5 minutes (the app asks for the microphone once)
+- **Links** in messages are clickable
+- **Media, files & links** of a chat: ⋮ menu → tabs for photos/videos, documents, voice, links
+- **Sounds** for new messages (made in the browser, no sound files; can be turned off in Settings)
+- **Chat background**: 9 presets or your own photo (Settings → Appearance)
+- **Friend search** in the Friends tab
+- **Change username** once every 30 days (needs your password); everyone sees the new name live
 - **Profile photos**: cropped and scaled to 125×125 px automatically, updated live for everyone
 - **Private chat**: a chat with only yourself, pinned at the top
 - **Pin chats** to the top (⋮ menu in a chat, or right-click / long-press it in the list), up to 10
@@ -42,6 +51,7 @@ Everything is in the **`data/`** folder next to `server.js`:
 | Accounts, friends, chats, messages | `data/messenger.db` (SQLite) |
 | Photos & videos | `data/uploads/<chat id>/` |
 | Profile photos | `data/avatars/<user id>.jpg` |
+| Chat backgrounds (own photo) | `data/backgrounds/<user id>.jpg` |
 | App reviews | `data/admin/reviews.json` |
 | "About me", email confirmed, ban, email settings | `data/profiles/<user id>.json` |
 | Admin center: email templates, automatic-email settings, email log | `data/admin/` |
@@ -159,7 +169,7 @@ A separate page that only works **on the server PC**: http://localhost:8788 (it 
   Actions: create user, ban/unban with a reason, delete, set password, send password-reset email, change email, mark verified, resend confirmation, log out everywhere, remove photo / About me
 - **Emails**: write an email or pick a template and send it to one person, picked people or everyone (`{username}` and `{email}` are filled in). Templates editor, email log.
   **Automatic**: welcome email when someone confirms their email, and a "Do you enjoy the app?" email N days after sign-up (once per person; people can turn it off in Settings)
-- **Files**: all photos/videos with chat, sender and size; open or delete (deletes the message too), unused files, profile photos
+- **Files**: all photos, videos, voice messages and documents with chat, sender and size; open or delete (deletes the message too), unused files, profile photos, and every link shared in chats
 
 Login is set in `.env` (only a salted hash of the password is stored). Change it with:
 ```bash

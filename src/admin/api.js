@@ -8,6 +8,8 @@ import { HttpError, toId, str } from '../security.js';
 import { DIRS, DATA_DIR, MAIL_READY, PUBLIC_URL, UUID_RE } from '../config.js';
 import { parseContent, loadChat, memberIds } from '../chat-data.js';
 import { avatarPath, groupPhotoPath, removeQuietly } from '../files.js';
+import { DOC_TYPES } from '../files.js';
+import { findLinks } from '../routes/messages.js';
 import { listReviews, reviewStats, reviewOf, deleteReview } from '../reviews.js';
 import { getState, updateState } from '../user-state.js';
 import { notify } from '../realtime.js';
@@ -316,7 +318,11 @@ router.get('/files', (req, res) => {
   for (const f of walkUploads()) {
     const id = f.name.replace(/\.[^.]+$/, '');
     const link = byMediaId.get(id);
-    const kind = f.name === '_group.jpg' ? 'group-photo' : /\.(mp4|webm|mov|m4v)$/i.test(f.name) ? 'video' : 'image';
+    const ext = (/\.([a-z0-9]+)$/i.exec(f.name)?.[1] || '').toLowerCase();
+    const kind = f.name === '_group.jpg' ? 'group-photo'
+      : ['mp4', 'webm', 'mov', 'm4v'].includes(ext) ? 'video'
+      : ['weba', 'ogg', 'm4a'].includes(ext) ? 'voice'
+      : Object.hasOwn(DOC_TYPES, ext) ? 'document' : 'image';
     files.push({ ...f, kind, chat: chatName(f.chatId), url: `/api/files/uploads/${f.chatId}/${encodeURIComponent(f.name)}`, ...(link || {}), orphan: kind !== 'group-photo' && !link });
   }
   const avatars = [];
@@ -328,7 +334,16 @@ router.get('/files', (req, res) => {
     avatars.push({ userId: Number(m[1]), username: owner?.username || '(deleted user)', size: st.size, mtime: st.mtimeMs, url: `/api/users/${m[1]}/avatar` });
   }
   files.sort((a, b) => b.mtime - a.mtime);
-  res.json({ files, avatars, totals: { files: files.length, bytes: files.reduce((n, f) => n + f.size, 0) + avatars.reduce((n, a) => n + a.size, 0) } });
+  // Links people shared in messages (newest first).
+  const links = [];
+  for (const m of q(`SELECT m.id, m.chat_id, m.sender_id, m.created_at, m.content, u.username FROM messages m
+                     JOIN users u ON u.id = m.sender_id WHERE m.deleted = 0 AND m.content LIKE '%http%' ORDER BY m.id DESC LIMIT 3000`).all()) {
+    for (const url of findLinks(parseContent(m.content).text)) {
+      if (links.length >= 500) break;
+      links.push({ url, messageId: m.id, chat: chatName(m.chat_id), senderId: m.sender_id, sender: m.username, sentAt: m.created_at });
+    }
+  }
+  res.json({ files, avatars, links, totals: { files: files.length, bytes: files.reduce((n, f) => n + f.size, 0) + avatars.reduce((n, a) => n + a.size, 0) } });
 });
 
 function uploadPath(chatId, name) {

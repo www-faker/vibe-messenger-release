@@ -673,3 +673,142 @@ label textarea { margin-top: 6px; color: var(--text); font-weight: 400; font-siz
 .update-bar > span { flex: 1 1 100%; text-align: center; }
 .update-bar .text-link { width: auto; margin: 0; padding: 6px 10px; display: inline-block; }
 @media (min-width: 600px) { .update-bar > span { flex: 0 1 auto; } }
+
+/* ===================== Chat backgrounds ===================== */
+/* Each one has a light and a dark version, so messages stay easy to read. */
+.bg-default { background: var(--surface); }
+.bg-dots { background-color: #eef2fa; background-image: radial-gradient(rgba(19, 48, 110, 0.16) 1.4px, transparent 1.6px); background-size: 22px 22px; }
+.bg-sunset { background: linear-gradient(160deg, #ffe3c4 0%, #ffc2c7 50%, #e7c6ff 100%); }
+.bg-ocean { background: linear-gradient(170deg, #d4f1ff 0%, #b8dcff 55%, #c9d4ff 100%); }
+.bg-mint { background: linear-gradient(165deg, #e3fbef 0%, #c8f2e0 60%, #d7f0fb 100%); }
+.bg-bubbles {
+  background-color: #eaf1ff;
+  background-image:
+    radial-gradient(circle at 20% 30%, rgba(80, 130, 255, 0.18) 0 34px, transparent 35px),
+    radial-gradient(circle at 75% 70%, rgba(255, 120, 190, 0.16) 0 46px, transparent 47px),
+    radial-gradient(circle at 60% 15%, rgba(80, 210, 170, 0.18) 0 22px, transparent 23px);
+  background-size: 240px 240px;
+}
+.bg-grid {
+  background-color: #f7f9fd;
+  background-image: linear-gradient(rgba(19, 48, 110, 0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(19, 48, 110, 0.07) 1px, transparent 1px);
+  background-size: 26px 26px;
+}
+.bg-night {
+  background-color: #1b2547;
+  background-image:
+    radial-gradient(1.5px 1.5px at 20px 30px, #fff 50%, transparent 51%),
+    radial-gradient(1px 1px at 90px 80px, rgba(255, 255, 255, 0.8) 50%, transparent 51%),
+    radial-gradient(1.2px 1.2px at 150px 20px, rgba(255, 255, 255, 0.9) 50%, transparent 51%),
+    radial-gradient(1px 1px at 60px 140px, rgba(255, 255, 255, 0.7) 50%, transparent 51%),
+    linear-gradient(180deg, #1b2547, #2c2f6b);
+  background-size: 180px 180px, 180px 180px, 180px 180px, 180px 180px, 100% 100%;
+}
+.bg-lavender { background: linear-gradient(155deg, #f1e8ff 0%, #e2dcff 50%, #f9e6f6 100%); }
+.bg-custom { background-color: var(--surface); background-size: cover; background-position: center; background-attachment: local; }
+[data-theme='dark'] .bg-dots { background-color: #151d30; background-image: radial-gradient(rgba(160, 185, 255, 0.14) 1.4px, transparent 1.6px); }
+[data-theme='dark'] .bg-sunset { background: linear-gradient(160deg, #3a2430 0%, #3a2541 50%, #2b2547 100%); }
+[data-theme='dark'] .bg-ocean { background: linear-gradient(170deg, #0f2a3d 0%, #13284a 55%, #1a2550 100%); }
+[data-theme='dark'] .bg-mint { background: linear-gradient(165deg, #10302a 0%, #12322f 60%, #132a3a 100%); }
+[data-theme='dark'] .bg-bubbles { background-color: #141c30; }
+[data-theme='dark'] .bg-grid { background-color: #121a2b; background-image: linear-gradient(rgba(160, 185, 255, 0.07) 1px, transparent 1px), linear-gradient(90deg, rgba(160, 185, 255, 0.07) 1px, transparent 1px); }
+[data-theme='dark'] .bg-lavender { background: linear-gradient(155deg, #251d3d 0%, #221f45 50%, #2e1f3a 100%); }
+[data-theme='dark'] .bg-custom { box-shadow: inset 0 0 0 100vmax rgba(5, 10, 25, 0.35); }
+/* Text placed straight on the background gets a little backing so it stays readable. */
+.messages:not(.bg-default) .center-note { background: color-mix(in srgb, var(--bg) 85%, transparent); padding: 6px 12px; border-radius: 12px; width: fit-content; margin-inline: auto; }
+.bg-night .day-sep span, .bg-custom .day-sep span { background: color-mix(in srgb, var(--bg) 88%, transparent); }
+
+.sub-head { margin: 16px 0 8px; font-size: 13px; color: var(--muted); }
+.bg-options { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 8px; }
+.bg-swatch {
+  position: relative; height: 64px; border-radius: 12px; border: 2px solid var(--border); cursor: pointer;
+  background-size: cover; background-position: center; display: flex; align-items: flex-end; padding: 0; overflow: hidden;
+}
+.bg-swatch.bg-custom { background-size: cover; }
+.bg-swatch.active { border-color: var(--primary); box-shadow: 0 0 0 2px var(--primary); }
+.bg-label { width: 100%; font-size: 11px; font-weight: 600; padding: 3px 4px; background: color-mix(in srgb, var(--bg) 82%, transparent); color: var(--text); text-align: center; }
+.check-row { display: flex; align-items: center; gap: 8px; font-weight: 500; color: var(--text); font-size: 14px; }
+.check-row input { width: auto; margin: 0; }
+
+/* ===================== Albums (several photos sent together) ===================== */
+.album { display: grid; gap: 3px; width: min(320px, 70vw); border-radius: 12px; overflow: hidden; }
+.album.n2 { grid-template-columns: 1fr 1fr; aspect-ratio: 2 / 1; }
+.album.n3 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; aspect-ratio: 1; }
+.album.n3 .album-tile:first-child { grid-row: span 2; }
+.album.n4 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; aspect-ratio: 1; }
+.album-tile { position: relative; border: none; padding: 0; background: var(--surface-2); cursor: zoom-in; min-height: 0; overflow: hidden; }
+.album-tile img, .album-tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.album-more { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(5, 12, 30, 0.55); color: #fff; font-size: 26px; font-weight: 700; }
+
+/* ===================== Documents ===================== */
+.doc-card {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; min-width: 220px; max-width: 320px;
+  border-radius: 12px; background: color-mix(in srgb, currentColor 8%, transparent); color: inherit; text-decoration: none;
+}
+.doc-card:hover { background: color-mix(in srgb, currentColor 14%, transparent); }
+.doc-icon { font-size: 28px; flex: none; }
+.doc-info { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.doc-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.doc-size { font-size: 12px; opacity: 0.75; }
+.doc-dl { font-size: 18px; opacity: 0.8; }
+.attach-doc { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; font-size: 22px; line-height: 1; }
+.attach-doc small { font-size: 9px; font-weight: 700; margin-top: 3px; color: var(--muted); }
+.bubble a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+
+/* ===================== Voice messages ===================== */
+.voice { display: flex; align-items: center; gap: 10px; min-width: 220px; padding: 4px 6px; }
+.voice audio { display: none; }
+.voice-play {
+  width: 38px; height: 38px; flex: none; border-radius: 50%; border: none; cursor: pointer; font-size: 14px;
+  background: var(--primary); color: #fff; display: grid; place-items: center;
+}
+.msg.mine .voice-play { background: #fff; color: var(--primary); }
+.voice-track { flex: 1; height: 6px; border-radius: 3px; background: color-mix(in srgb, currentColor 22%, transparent); cursor: pointer; position: relative; }
+.voice-fill { position: absolute; inset: 0 auto 0 0; width: 0; border-radius: 3px; background: currentColor; }
+.voice-time { font-size: 12px; opacity: 0.8; min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.bubble.kind-voice .meta, .bubble.kind-document .meta { padding: 0 8px; }
+
+.voice-btn { flex: none; }
+.rec-bar {
+  display: flex; align-items: center; gap: 12px; padding: 12px 18px;
+  border-top: 1px solid var(--border); background: var(--bg);
+}
+.rec-dot { width: 12px; height: 12px; border-radius: 50%; background: #e5484d; animation: rec-pulse 1s ease-in-out infinite; flex: none; }
+@keyframes rec-pulse { 50% { opacity: 0.3; } }
+.rec-time { font-weight: 700; font-variant-numeric: tabular-nums; }
+.rec-hint { flex: 1; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec-bar.hidden, .composer.hidden { display: none; }
+
+/* ===================== Full-screen viewer ===================== */
+.lightbox[open] { width: 100vw; height: 100dvh; max-width: 100vw; max-height: 100dvh; margin: 0; display: grid; place-items: center; }
+.viewer-stage { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 56px 12px 40px; touch-action: pan-y; }
+.viewer-stage img, .viewer-stage video { max-width: min(96vw, 1400px); max-height: calc(100dvh - 140px); border-radius: 10px; display: block; object-fit: contain; }
+.viewer-caption { color: #fff; max-width: 680px; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; }
+.viewer-nav { position: fixed; top: 50%; transform: translateY(-50%); color: #fff; background: rgba(255, 255, 255, 0.14); width: 48px; height: 48px; z-index: 2; }
+.viewer-nav:hover { background: rgba(255, 255, 255, 0.26); }
+.viewer-nav.prev { left: 12px; }
+.viewer-nav.next { right: 12px; }
+.viewer-nav.hidden { display: none; }
+.viewer-count { position: fixed; top: 22px; left: 50%; transform: translateX(-50%); color: #fff; font-weight: 600; font-size: 14px; }
+@media (max-width: 760px) { .viewer-nav { width: 40px; height: 40px; background: rgba(0, 0, 0, 0.35); } }
+
+/* ===================== Shared in this chat ===================== */
+.shared-tabs { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.shared-tabs button { border: 1px solid var(--border); background: var(--bg); color: var(--text); border-radius: 999px; padding: 6px 12px; font-weight: 600; font-size: 13px; cursor: pointer; }
+.shared-tabs button.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+.shared-body { max-height: min(60vh, 560px); overflow-y: auto; }
+.shared-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 4px; }
+.shared-grid .album-tile { aspect-ratio: 1; border-radius: 8px; }
+.shared-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.shared-list li { display: flex; flex-direction: column; gap: 4px; }
+.shared-list .voice { background: var(--surface); border-radius: 12px; padding: 8px; }
+.shared-link a { overflow-wrap: anywhere; color: var(--primary); font-weight: 500; }
+
+/* ===================== Friend search ===================== */
+.friend-search { margin: 4px 0 8px; }
+.lightbox[open] { background: rgba(4, 9, 22, 0.94); }
+.bubble a.doc-card { text-decoration: none; }
+.bg-swatch.bg-dots { background-size: 12px 12px; }
+.bg-swatch.bg-grid { background-size: 12px 12px; }
+.bg-swatch.bg-night { background-size: 60px 60px, 60px 60px, 60px 60px, 60px 60px, 100% 100%; }
+.bg-swatch.bg-bubbles { background-size: 120px 120px; }

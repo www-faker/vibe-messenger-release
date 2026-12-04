@@ -4,11 +4,11 @@ import express from 'express';
 import { q, tx } from '../db.js';
 import {
   HttpError, str, now, toId, enforceLimit, recordEvent, checkPassword, hashPassword, verifyPassword,
-  validatePassword, issueTokens, clearAuthCookies, sniffType, jpegSize, originOf,
+  validatePassword, issueTokens, clearAuthCookies, sniffType, jpegSize, originOf, usernameProblem,
 } from '../security.js';
-import { LIMITS, AVATAR_SIZE, MAX_AVATAR_BYTES, MEDIA_MARK, MAX_ABOUT, MAX_PINNED } from '../config.js';
+import { LIMITS, AVATAR_SIZE, MAX_AVATAR_BYTES, MEDIA_MARK, MAX_ABOUT, MAX_PINNED, MAX_BACKGROUND_BYTES, USERNAME_CHANGE_DAYS } from '../config.js';
 import { memberIds, friendIdSet, loadChat, relatedUserIds, parseContent, areFriends, requireMember } from '../chat-data.js';
-import { avatarPath, removeQuietly, writeFileAtomic } from '../files.js';
+import { avatarPath, backgroundPath, removeQuietly, writeFileAtomic } from '../files.js';
 import { getState, updateState } from '../user-state.js';
 import { deleteAccount, requestEmailChange } from '../account-actions.js';
 import { validPushToken, addPushToken, removePushToken } from '../push.js';
@@ -28,6 +28,8 @@ router.get('/me', async (req, res) => {
       ...user, about: st.about, emailVerified: st.emailVerified, pendingEmail: st.pendingEmail, emailOptOut: st.emailOptOut,
       hasAvatar: fs.existsSync(avatarPath(user.id)), // a photo they uploaded (not the generated initial)
       pinnedChats: st.pinnedChats || [],
+      chatBackground: st.chatBackground || 'default',
+      usernameChangedAt: st.usernameChangedAt || null,
     },
   });
 });
@@ -135,6 +137,65 @@ router.delete('/me/push', json, async (req, res) => {
   const token = body(req).token;
   if (validPushToken(token)) await removePushToken(req.user.id, token);
   res.json({ ok: true });
+});
+
+/* --------------------------- change username --------------------------- */
+// Once every USERNAME_CHANGE_DAYS days, with your password. Chats and friends keep working (they use your account id).
+const DAY_MS = 24 * 60 * 60 * 1000;
+router.post('/me/username', json, async (req, res) => {
+  const b = body(req);
+  const username = str(b.username).trim();
+  const problem = usernameProblem(username);
+  if (problem) throw new HttpError(400, problem);
+  const me = q('SELECT id, username, email FROM users WHERE id = ?').get(req.user.id);
+  if (username === me.username) throw new HttpError(400, "That's already your username");
+  const st = getState(me.id);
+  const nextAllowed = (st.usernameChangedAt || 0) + USERNAME_CHANGE_DAYS * DAY_MS;
+  if (Date.now() < nextAllowed)
+    throw new HttpError(429, `You can change your username once every ${USERNAME_CHANGE_DAYS} days. Next change possible on ${new Date(nextAllowed).toDateString()}.`);
+  await checkPassword(me.id, b.password);
+  // Taken by someone else? ("Maks" also blocks "maks", but you may change your own capitals.)
+  if (q('SELECT id FROM users WHERE username = ? AND id != ?').get(username, me.id)) throw new HttpError(409, 'That username is taken');
+  try {
+    q('UPDATE users SET username = ? WHERE id = ?').run(username, me.id);
+  } catch (err) {
+    if (/UNIQUE/i.test(err.message)) throw new HttpError(409, 'That username is taken');
+    throw err;
+  }
+  await updateState(me.id, { usernameChangedAt: Date.now() });
+  notify([me.id, ...relatedUserIds(me.id)], { type: 'user:renamed', userId: me.id, username });
+  issueTokens(req, res, { ...me, username }); // a fresh login with the new name (answers with the user)
+});
+
+/* ---------------------------- chat background ---------------------------- */
+export const BACKGROUNDS = ['default', 'dots', 'sunset', 'ocean', 'mint', 'bubbles', 'grid', 'night', 'lavender', 'custom'];
+router.put('/me/background', json, async (req, res) => {
+  const bg = str(body(req).background);
+  if (!BACKGROUNDS.includes(bg)) throw new HttpError(400, 'Unknown background');
+  if (bg === 'custom' && !fs.existsSync(backgroundPath(req.user.id))) throw new HttpError(400, 'Upload a photo first');
+  await updateState(req.user.id, { chatBackground: bg });
+  notify([req.user.id], { type: 'background:update', background: bg, v: now() }); // your other devices
+  res.json({ background: bg });
+});
+// Your own photo (made smaller in the browser first, JPEG).
+router.put('/me/background/photo', express.raw({ type: 'image/jpeg', limit: MAX_BACKGROUND_BYTES }), async (req, res) => {
+  const me = req.user;
+  enforceLimit(`avatar:${me.id}`, LIMITS.avatars, 'Too many photo changes. Try again later.');
+  const bytes = req.body;
+  if (!Buffer.isBuffer(bytes) || sniffType(bytes) !== 'image/jpeg') throw new HttpError(415, 'The background must be a JPEG image');
+  const size = jpegSize(bytes);
+  if (!size || size.w > 2400 || size.h > 2400) throw new HttpError(400, 'The background photo is too big');
+  await writeFileAtomic(backgroundPath(me.id), bytes);
+  recordEvent(`avatar:${me.id}`);
+  await updateState(me.id, { chatBackground: 'custom' });
+  const v = now();
+  notify([me.id], { type: 'background:update', background: 'custom', v });
+  res.json({ background: 'custom', v });
+});
+router.get('/me/background/photo', (req, res) => {
+  const file = backgroundPath(req.user.id);
+  if (!fs.existsSync(file)) throw new HttpError(404, 'No background photo');
+  res.sendFile(file, { cacheControl: false, headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=31536000, immutable' } });
 });
 
 // Pin / unpin a chat for yourself (only you see your pins). The newest pin goes to the top.
