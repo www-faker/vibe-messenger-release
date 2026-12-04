@@ -37,8 +37,13 @@ router.post('/friends/request', (req, res) => {
   const me = req.user;
   const username = str(body(req).username).trim().replace(/^@/, '');
   if (!username) throw new HttpError(400, 'Enter a username');
-  const target = q('SELECT id, username FROM users WHERE username = ?').get(username);
-  if (!target) throw new HttpError(404, `No user called "${username}"`);
+  // Exact spelling, capitals included ("Maks", not "maks"). Wrong capitals get a hint with the right spelling.
+  const target = q('SELECT id, username FROM users WHERE username = ? COLLATE BINARY').get(username);
+  if (!target) {
+    const close = q('SELECT username FROM users WHERE username = ?').get(username); // same letters, other capitals
+    if (close) throw new HttpError(404, `No user called "${username}". Did you mean "${close.username}"? Usernames are case-sensitive.`);
+    throw new HttpError(404, `No user called "${username}"`);
+  }
   if (target.id === me.id) throw new HttpError(400, "You can't add yourself");
   enforceLimit(`friend-req:${me.id}`, LIMITS.friendRequests, 'Too many friend requests. Try again later.');
   recordEvent(`friend-req:${me.id}`);
