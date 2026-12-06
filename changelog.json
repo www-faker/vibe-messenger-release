@@ -1,7 +1,7 @@
 [
   {
     "version": "1.34.0",
-    "date": null,
+    "date": "2026-12-06",
     "changes": [
       "🗄️ Archive chats: long-press a chat (or use its ⋮ menu) → Archive. Archived chats wait under \"Archived\" at the top, quietly (no notifications).",
       "📱 The phone's Back button now goes one step back (closes a photo, menu or chat) instead of closing the app. At the chat list, press Back twice to exit.",
