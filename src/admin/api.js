@@ -5,14 +5,15 @@ import path from 'node:path';
 import express from 'express';
 import { q } from '../db.js';
 import { HttpError, toId, str } from '../security.js';
-import { DIRS, DATA_DIR, MAIL_READY, PUBLIC_URL, UUID_RE } from '../config.js';
+import { DIRS, DATA_DIR, MAIL_READY, PUBLIC_URL, UUID_RE, ROOT } from '../config.js';
 import { parseContent, loadChat, memberIds } from '../chat-data.js';
-import { avatarPath, groupPhotoPath, removeQuietly } from '../files.js';
+import { avatarPath, groupPhotoPath, removeQuietly, writeFileAtomic, withLock } from '../files.js';
 import { DOC_TYPES } from '../files.js';
 import { findLinks } from '../routes/messages.js';
 import { listReviews, reviewStats, reviewOf, deleteReview } from '../reviews.js';
 import { getState, updateState } from '../user-state.js';
 import { notify } from '../realtime.js';
+import { appDevicesOf, sendNotice, PUSH_READY } from '../push.js';
 import { mailProvider, fillTemplate, escapeHtml } from '../mailer.js';
 import {
   deleteAccount, deleteMessage, setPassword, banUser, unbanUser, createUser, sendVerification, applyEmailChange,
@@ -49,6 +50,7 @@ router.get('/stats', (req, res) => {
     verified: states.filter((s) => s.emailVerified).length,
     banned: states.filter((s) => s.banned).length,
     activeToday: states.filter((s) => s.lastSeenAt && s.lastSeenAt > Date.now() - DAY).length,
+    withApp: states.filter((s) => s.pushTokens?.length).length,
     newThisWeek: count('SELECT COUNT(*) n FROM users WHERE created_at > ?', Date.now() - 7 * DAY),
     chats: count('SELECT COUNT(*) n FROM chats WHERE is_group = 0'),
     groups: count('SELECT COUNT(*) n FROM chats WHERE is_group = 1'),
@@ -62,6 +64,70 @@ router.get('/stats', (req, res) => {
     mail: { ready: MAIL_READY, provider: mailProvider, publicUrl: PUBLIC_URL || null },
     dataDir: DATA_DIR,
   });
+});
+
+/* ------------------------------ phone app ------------------------------ */
+// The newest app build this server offers (normal and stage), to mark phones with an old app.
+function latestApp(file) {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(ROOT, 'dist', file), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+function devicesWithStatus(userId) {
+  const normal = latestApp('app-version.json');
+  const stage = latestApp('stage-version.json');
+  return appDevicesOf(userId).map((d) => {
+    const isStage = /-stage-/.test(d.version || '');
+    const latest = isStage ? stage : normal;
+    return { ...d, stage: isStage, latest: latest?.versionName || null, outdated: !!(latest && d.code && d.code < latest.versionCode) };
+  });
+}
+
+// Admin announcements to phones (notification only, not a chat message). Kept in data/admin/notices.json.
+const NOTICES = path.join(DIRS.admin, 'notices.json');
+const readNotices = () => {
+  try {
+    return JSON.parse(fs.readFileSync(NOTICES, 'utf8'));
+  } catch {
+    return [];
+  }
+};
+function noticeText(b) {
+  const title = str(b?.title).trim().slice(0, 80);
+  const body = str(b?.body).trim().slice(0, 500);
+  if (!title || !body) throw new HttpError(400, 'Write a title and a message');
+  return { title, body };
+}
+async function sendAndLog(userIds, text, to) {
+  if (!PUSH_READY) throw new HttpError(400, 'Phone notifications are off on this server (FIREBASE_SERVICE_ACCOUNT is not set)');
+  const result = await sendNotice(userIds, text.title, text.body);
+  await withLock('admin:notices', async () => {
+    const log = [{ at: Date.now(), to, ...text, ...result }, ...readNotices()].slice(0, 200);
+    await fsp.mkdir(DIRS.admin, { recursive: true });
+    await writeFileAtomic(NOTICES, JSON.stringify(log, null, 1));
+  });
+  return result;
+}
+router.post('/users/:id/notify', async (req, res) => {
+  const u = user(req.params.id);
+  const text = noticeText(req.body);
+  const st = getState(u.id);
+  if (!st.pushTokens?.length) throw new HttpError(400, `${u.username} doesn't have the phone app (or it can't get notifications)`);
+  if (st.banned) throw new HttpError(400, `${u.username} is banned`);
+  const result = await sendAndLog([u.id], text, { userId: u.id, username: u.username });
+  res.json({ ...result, message: `Sent to ${result.sent} of ${result.phones} phone${result.phones === 1 ? '' : 's'}` });
+});
+router.get('/notices', (req, res) => {
+  const ids = q('SELECT id FROM users').all().map((r) => r.id);
+  const withApp = ids.map(getState).filter((s) => s.pushTokens?.length && !s.banned);
+  res.json({ log: readNotices(), pushReady: PUSH_READY, users: withApp.length, phones: withApp.reduce((n, s) => n + s.pushTokens.length, 0) });
+});
+router.post('/notices', async (req, res) => {
+  const ids = q('SELECT id FROM users').all().map((r) => r.id);
+  const result = await sendAndLog(ids, noticeText(req.body), { all: true });
+  res.json({ ...result, message: `Sent to ${result.sent} phone${result.sent === 1 ? '' : 's'} of ${result.users} user${result.users === 1 ? '' : 's'}` });
 });
 
 /* -------------------------------- users -------------------------------- */
@@ -82,10 +148,12 @@ router.get('/users', (req, res) => {
         id: r.id, username: r.username, email: r.email, createdAt: r.created_at, friends: r.friends, chats: r.chats,
         messages: r.messages, verified: st.emailVerified, banned: !!st.banned, lastSeenAt: st.lastSeenAt,
         hasAvatar: fs.existsSync(avatarPath(r.id)),
+        phones: (st.pushTokens || []).length,
       };
     })
     .filter((u) => !search || u.username.toLowerCase().includes(search) || u.email.includes(search))
-    .filter((u) => (filter === 'unverified' ? !u.verified : filter === 'banned' ? u.banned : filter === 'verified' ? u.verified : true));
+    .filter((u) => (filter === 'unverified' ? !u.verified : filter === 'banned' ? u.banned : filter === 'verified' ? u.verified
+      : filter === 'app' ? u.phones > 0 : filter === 'noapp' ? !u.phones : true));
   res.json({ users });
 });
 
@@ -117,6 +185,8 @@ router.get('/users/:id', async (req, res) => {
       hasAvatar: fs.existsSync(avatarPath(u.id)),
       sessions: q('SELECT COUNT(DISTINCT family_id) n FROM refresh_tokens WHERE user_id = ? AND expires_at > ?').get(u.id, Date.now()).n,
     },
+    devices: devicesWithStatus(u.id),
+    pushReady: PUSH_READY,
     friends: friendships.filter((f) => f.status === 'accepted').map((f) => ({ id: f.id, username: f.username, since: f.created_at })),
     incoming: friendships.filter((f) => f.status !== 'accepted' && f.requester_id !== u.id).map((f) => ({ id: f.id, username: f.username })),
     outgoing: friendships.filter((f) => f.status !== 'accepted' && f.requester_id === u.id).map((f) => ({ id: f.id, username: f.username })),

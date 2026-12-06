@@ -141,6 +141,7 @@ async function route() {
     else if (page === 'users') await usersPage(main);
     else if (page === 'emails') await emailsPage(main, id);
     else if (page === 'files') await filesPage(main);
+    else if (page === 'notices') await noticesPage(main);
     else if (page === 'experience') await experiencePage(main);
     else await dashboardPage(main);
   } catch (err) {
@@ -162,6 +163,7 @@ async function dashboardPage(main) {
       stat(s.users - s.verified, 'Not verified yet', s.users - s.verified ? 'warn' : ''),
       stat(s.banned, 'Banned', s.banned ? 'bad' : ''),
       stat(s.activeToday, 'Active in last 24 h'),
+      stat(s.withApp, '📱 Have the phone app'),
       stat(s.newThisWeek, 'New this week'),
       stat(s.chats, 'Direct chats'),
       stat(s.groups, 'Groups'),
@@ -195,12 +197,13 @@ async function usersPage(main) {
     list.replaceChildren(
       users.length
         ? el('table', {},
-            el('thead', {}, el('tr', {}, ...['User', 'Email', 'Status', 'Friends', 'Chats', 'Messages', 'Joined', 'Last seen'].map((h) => el('th', { text: h })))),
+            el('thead', {}, el('tr', {}, ...['User', 'Email', 'Status', 'App', 'Friends', 'Chats', 'Messages', 'Joined', 'Last seen'].map((h) => el('th', { text: h })))),
             el('tbody', {}, ...users.map((u) =>
               el('tr', { class: 'click', onclick: () => (location.hash = `#/users/${u.id}`) },
                 el('td', {}, el('div', { class: 'who' }, avatar(u), el('b', { text: u.username }))),
                 el('td', { text: u.email }),
                 el('td', {}, u.banned ? badge('Banned', 'bad') : u.verified ? badge('Verified', 'ok') : badge('Not verified', 'warn')),
+                el('td', { title: u.phones ? `${u.phones} phone${u.phones === 1 ? '' : 's'} with the app` : 'No phone app', text: u.phones ? `📱${u.phones > 1 ? ` ×${u.phones}` : ''}` : '–' }),
                 el('td', { class: 'num', text: String(u.friends) }),
                 el('td', { class: 'num', text: String(u.chats) }),
                 el('td', { class: 'num', text: String(u.messages) }),
@@ -218,7 +221,7 @@ async function usersPage(main) {
       load();
     }, 200);
   });
-  const tabs = el('div', { class: 'tabs' }, ...[['all', 'All'], ['verified', 'Verified'], ['unverified', 'Not verified'], ['banned', 'Banned']].map(([k, label]) =>
+  const tabs = el('div', { class: 'tabs' }, ...[['all', 'All'], ['verified', 'Verified'], ['unverified', 'Not verified'], ['banned', 'Banned'], ['app', '📱 Has the app'], ['noapp', 'No app']].map(([k, label]) =>
     el('button', { class: userFilter === k ? 'active' : '', text: label, onclick: (e) => {
       userFilter = k;
       $$('button', tabs).forEach((b) => b.classList.toggle('active', b === e.target));
@@ -298,6 +301,7 @@ async function userPage(main, id) {
       : act('✓ Mark email verified', post('/verify', null, 'Email marked as verified')),
     !u.verified ? act('Resend verification email', post('/send-verification')) : null,
     act('✉️ Send an email', () => (location.hash = `#/emails/to-${u.id}`)),
+    act('🔔 Send to phone', () => sendToPhone(u, d), d.devices.length ? 'ghost' : 'ghost disabled-look'),
     act('Log out everywhere', () => confirmBox('Log out everywhere?', `${u.username} is logged out on all devices (they can log in again).`, 'Log out', post('/logout', null, 'Logged out everywhere'), false)),
     u.hasAvatar ? act('Remove profile photo', () => confirmBox('Remove profile photo?', 'Their photo is replaced by their initial.', 'Remove', async () => {
       await api(`/users/${id}/avatar`, { method: 'DELETE' });
@@ -350,6 +354,7 @@ async function userPage(main, id) {
         d.outgoing.length ? el('div', {}, el('h3', { text: 'Friend requests sent', style: 'margin-top:16px' }), el('div', { class: 'chip-list' }, ...d.outgoing.map(userChip))) : null,
       ),
     ),
+    phoneCard(d),
     el('div', { class: 'card' }, el('h3', { text: `Chats (${d.chats.length})` }),
       d.chats.length
         ? el('div', { class: 'table-wrap' }, el('table', {},
@@ -364,6 +369,80 @@ async function userPage(main, id) {
     el('div', { class: 'card' }, el('h3', { text: 'Emails sent to this user' }),
       d.emails.length ? emailLogTable(d.emails, false) : el('p', { class: 'muted', text: 'None from the admin center yet.' })),
   ].filter(Boolean));
+}
+
+/* ----------------------------- phone app ----------------------------- */
+function phoneCard(d) {
+  const rows = d.devices.map((p) => el('tr', {},
+    el('td', {}, el('b', { text: p.model || 'Android phone' }), p.android ? el('span', { class: 'muted', text: ` · Android ${p.android}` }) : null),
+    el('td', {}, el('span', { text: p.version ? `v${p.version}` : 'unknown' }), ' ',
+      p.stage ? badge('Stage app', 'info') : null, ' ',
+      p.outdated ? badge(`Old: newest is ${p.latest}`, 'warn') : p.code ? badge('Up to date', 'ok') : null),
+    el('td', {}, p.notifications === true ? badge('Allowed', 'ok') : p.notifications === false ? badge('Turned off', 'bad') : el('span', { class: 'muted', text: 'unknown' })),
+    el('td', { text: p.lastSeenAt ? `${ago(p.lastSeenAt)}` : '–', title: p.lastSeenAt ? fmtDate(p.lastSeenAt) : '' }),
+    el('td', { text: p.firstSeenAt ? fmtDay(p.firstSeenAt) : '–' })));
+  return el('div', { class: 'card' },
+    el('h3', { text: d.devices.length ? `📱 Phone app: yes (${d.devices.length} phone${d.devices.length === 1 ? '' : 's'})` : '📱 Phone app: no' }),
+    d.devices.length
+      ? el('div', { class: 'table-wrap' }, el('table', {},
+          el('thead', {}, el('tr', {}, ...['Phone', 'App version', 'Notifications', 'Last opened', 'Since'].map((h) => el('th', { text: h })))),
+          el('tbody', {}, ...rows)))
+      : el('p', { class: 'muted', text: "They haven't opened the Android app (or it can't get notifications)." }),
+    d.pushReady ? null : el('p', { class: 'hint', style: 'margin-top:10px', text: 'Phone notifications are off on this server (FIREBASE_SERVICE_ACCOUNT is not set), so the app info may be incomplete.' }));
+}
+function noticeFields() {
+  const body = el('textarea', { name: 'body', rows: 4, maxlength: 500, required: true, placeholder: 'e.g. The messenger restarts tonight at 22:00 for an update.' });
+  const count = el('span', { class: 'hint', text: '0 / 500' });
+  body.addEventListener('input', () => (count.textContent = `${body.value.length} / 500`));
+  return [
+    el('label', {}, 'Title', el('input', { name: 'title', maxlength: 80, required: true, value: '📢 Vibe Messenger' })),
+    el('label', {}, 'Message', body), count,
+  ];
+}
+function sendToPhone(u, d) {
+  if (!d.devices.length) return toast(`${u.username} doesn't have the phone app`, true);
+  modal({
+    title: `🔔 Send to ${u.username}'s phone`,
+    body: [el('p', { class: 'muted', text: `A notification on their ${d.devices.length === 1 ? 'phone' : `${d.devices.length} phones`}. It is not a chat message.` }),
+      ...noticeFields()],
+    ok: 'Send',
+    run: async (f) => {
+      const r = await api(`/users/${u.id}/notify`, { method: 'POST', body: { title: f.title.value, body: f.body.value } });
+      toast(r.message);
+    },
+  });
+}
+async function noticesPage(main) {
+  const d = await api('/notices');
+  const form = el('form', { class: 'stack' }, ...noticeFields(),
+    el('div', { class: 'row' }, el('button', { class: 'btn primary', type: 'submit', text: `🔔 Send to all phones (${d.phones})`, disabled: !d.pushReady || !d.phones })));
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    confirmBox('Send to all phones?', `"${form.title.value}" goes to ${d.users} user${d.users === 1 ? '' : 's'} (${d.phones} phone${d.phones === 1 ? '' : 's'}) right now.`, 'Send to all', async () => {
+      const r = await api('/notices', { method: 'POST', body: { title: form.title.value, body: form.body.value } });
+      toast(r.message);
+      reload();
+    }, false);
+  });
+  const who = (n) => (n.to?.all ? 'Everyone' : n.to?.userId ? el('a', { href: `#/users/${n.to.userId}`, text: n.to.username }) : '?');
+  main.replaceChildren(
+    el('div', { class: 'page-head' }, el('h2', { text: 'Phone notifications' })),
+    el('div', { class: 'card' },
+      el('h3', { text: 'Send to everyone with the app' }),
+      el('p', { class: 'muted', text: d.pushReady
+        ? `${d.users} user${d.users === 1 ? '' : 's'} with the app on ${d.phones} phone${d.phones === 1 ? '' : 's'}. To send to one person, open them in Users → "🔔 Send to phone".`
+        : 'Phone notifications are off on this server (FIREBASE_SERVICE_ACCOUNT is not set in .env).' }),
+      form),
+    el('div', { class: 'card' }, el('h3', { text: 'Sent' }),
+      d.log.length
+        ? el('div', { class: 'table-wrap' }, el('table', {},
+            el('thead', {}, el('tr', {}, ...['When', 'To', 'Notification', 'Phones'].map((h) => el('th', { text: h })))),
+            el('tbody', {}, ...d.log.map((n) => el('tr', {},
+              el('td', { text: fmtDate(n.at) }), el('td', {}, who(n)),
+              el('td', {}, el('b', { text: n.title }), el('div', { class: 'muted', text: n.body })),
+              el('td', {}, `${n.sent} sent`, n.failed ? el('span', {}, ' ', badge(`${n.failed} failed`, 'bad')) : null))))))
+        : el('p', { class: 'muted', text: 'Nothing sent yet.' })),
+  );
 }
 
 /* ------------------------------- emails ------------------------------- */

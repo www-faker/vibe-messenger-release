@@ -2720,15 +2720,24 @@ async function setUpAndroidPush() {
   if (!androidApp || !state.me) return;
   try {
     if (!androidApp.notificationsAllowed()) androidApp.requestNotifications();
-    const token = androidApp.getPushToken();
-    if (token && token !== pushTokenSent) {
-      await api('/me/push', { method: 'POST', body: { token } });
-      pushTokenSent = token;
-    }
+    await reportAppDevice(true);
   } catch {
     /* tried again at the next start */
   }
 }
+// Tells the server this phone's token + app version + whether notifications are allowed (shown in the admin center).
+let deviceReportedAt = 0;
+async function reportAppDevice(force = false) {
+  if (!androidApp || !state.me) return;
+  const token = androidApp.getPushToken();
+  if (!token || (!force && token === pushTokenSent && Date.now() - deviceReportedAt < 10 * 60 * 1000)) return;
+  await api('/me/push', { method: 'POST', body: { token, notifications: !!androidApp.notificationsAllowed() } });
+  pushTokenSent = token;
+  deviceReportedAt = Date.now();
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') reportAppDevice().catch(() => {});
+});
 // The app tells the page when Firebase gives it a (new) token, and when a notification is tapped.
 window.addEventListener('vibe-push-token', () => setUpAndroidPush());
 window.vibeOpenChat = (id) => {

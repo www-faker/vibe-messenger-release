@@ -56,26 +56,47 @@ export function validPushToken(token) {
   return typeof token === 'string' && TOKEN_RE.test(token);
 }
 
-/** Links this phone to the user (and unlinks it from anyone who used it before). */
-export async function addPushToken(userId, token) {
+// What we know about each phone (shown in the admin center): app version, notifications allowed, last opened.
+const keepDevices = (devices, tokens) => Object.fromEntries(Object.entries(devices || {}).filter(([t]) => tokens.includes(t)));
+
+/** Links this phone to the user (and unlinks it from anyone who used it before). `info` comes from the app. */
+export async function addPushToken(userId, token, info = null) {
   for (const { id } of q('SELECT id FROM users WHERE id != ?').all(userId)) {
     if (getState(id).pushTokens?.includes(token)) await removePushToken(id, token);
   }
-  await updateState(userId, (st) => ({
-    pushTokens: [...(st.pushTokens || []).filter((t) => t !== token), token].slice(-MAX_TOKENS_PER_USER),
-  }));
+  await updateState(userId, (st) => {
+    const pushTokens = [...(st.pushTokens || []).filter((t) => t !== token), token].slice(-MAX_TOKENS_PER_USER);
+    const devices = keepDevices(st.appDevices, pushTokens);
+    const now = Date.now();
+    devices[token] = { ...devices[token], ...(info || {}), firstSeenAt: devices[token]?.firstSeenAt || now, lastSeenAt: now };
+    return { pushTokens, appDevices: devices };
+  });
 }
 
 export async function removePushToken(userId, token) {
-  await updateState(userId, (st) => ({ pushTokens: (st.pushTokens || []).filter((t) => t !== token) }));
+  await updateState(userId, (st) => {
+    const pushTokens = (st.pushTokens || []).filter((t) => t !== token);
+    return { pushTokens, appDevices: keepDevices(st.appDevices, pushTokens) };
+  });
+}
+
+/** The user's phones with the app (newest use first). */
+export function appDevicesOf(userId) {
+  const st = getState(userId);
+  return (st.pushTokens || [])
+    .map((t) => ({ id: t.slice(-8), ...(st.appDevices?.[t] || {}) }))
+    .sort((a, b) => (b.lastSeenAt || 0) - (a.lastSeenAt || 0));
 }
 
 /* --------------------------------- sending --------------------------------- */
-async function sendOne(token, data) {
+function sendOne(token, data) {
+  return sendRaw({ token, data, android: { priority: 'HIGH', ttl: '86400s' } });
+}
+async function sendRaw(message) {
   const res = await fetch(`https://fcm.googleapis.com/v1/projects/${account.project_id}/messages:send`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${await accessToken()}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message: { token, data, android: { priority: 'HIGH', ttl: '86400s' } } }),
+    body: JSON.stringify({ message }),
     signal: AbortSignal.timeout(10_000),
   });
   if (res.ok) return 'ok';
@@ -84,6 +105,37 @@ async function sendOne(token, data) {
   // The app was uninstalled or the token is old: forget it.
   if (res.status === 404 || code === 'UNREGISTERED' || (res.status === 400 && code === 'INVALID_ARGUMENT')) return 'gone';
   throw new Error(`FCM ${res.status} ${code || ''}`);
+}
+
+/** Admin announcement: a plain notification on every phone of these users (also works in older apps,
+ *  because Android shows `notification` messages by itself while the app is closed). */
+export async function sendNotice(userIds, title, body) {
+  const result = { users: 0, phones: 0, sent: 0, failed: 0 };
+  if (!PUSH_READY) return result;
+  for (const userId of userIds) {
+    const st = getState(userId);
+    if (!st.pushTokens?.length || st.banned) continue;
+    result.users++;
+    for (const token of st.pushTokens) {
+      result.phones++;
+      try {
+        const r = await sendRaw({
+          token,
+          notification: { title, body },
+          data: { type: 'notice', title, body },
+          android: { priority: 'HIGH', ttl: '86400s', notification: { channel_id: 'messages', icon: 'ic_notification', color: '#13306e' } },
+        });
+        if (r === 'gone') {
+          await removePushToken(userId, token);
+          result.failed++;
+        } else result.sent++;
+      } catch (err) {
+        result.failed++;
+        console.error(`[push] ${err.message}`);
+      }
+    }
+  }
+  return result;
 }
 
 /** Sends `data` (string values) to every phone of these users. Never throws. */

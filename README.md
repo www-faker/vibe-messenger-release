@@ -181,11 +181,13 @@ The server prints `App push: Firebase (<project>) ✓` at startup when it's set 
 ## Admin center
 A separate page that only works **on the server PC**: http://localhost:8788 (it listens on `127.0.0.1` only and refuses anything coming through the tunnel).
 
-- **Dashboard**: users, verified, banned, active today, messages, files, emails sent
+- **Dashboard**: users, verified, banned, active today, with the phone app, messages, files, emails sent
 - **Users**: search, filter, details (friends, friend requests, chats, message counts, photos, About me, last seen, emails sent). Message texts stay private.
   Actions: create user, ban/unban with a reason, delete, set password, send password-reset email, change email, mark verified, resend confirmation, log out everywhere, remove photo / About me
 - **Emails**: write an email or pick a template and send it to one person, picked people or everyone (`{username}` and `{email}` are filled in). Templates editor, email log.
   **Automatic**: welcome email when someone confirms their email, and a "Do you enjoy the app?" email N days after sign-up (once per person; people can turn it off in Settings)
+- **Phone app**: the Users list shows 📱 for people with the Android app (filters "Has the app" / "No app"). Each user's page shows their phones: model, Android version, app version (marked "Old" if a newer build is in `dist/`), whether notifications are allowed, last opened
+- **🔔 Phone notifications**: send a notification (title + text, not a chat message) to one person ("🔔 Send to phone" on their page) or to every phone with the app; sent ones are listed (`data/admin/notices.json`). Needs `FIREBASE_SERVICE_ACCOUNT`. Older apps show it only while the app is closed
 - **Files**: all photos, videos, voice messages and documents with chat, sender and size; open or delete (deletes the message too), unused files, profile photos, and every link shared in chats
 
 Login is set in `.env` (only a salted hash of the password is stored). Change it with:

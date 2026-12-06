@@ -130,10 +130,20 @@ router.delete('/me/email/pending', async (req, res) => {
 });
 
 // Android app: this phone's notification token (Firebase). Sent by the app after every start.
+// The app sends this on every start (and when it comes back to the screen): its token + what the admin center shows.
 router.post('/me/push', json, async (req, res) => {
-  const token = body(req).token;
-  if (!validPushToken(token)) throw new HttpError(400, 'Invalid push token');
-  await addPushToken(req.user.id, token);
+  const b = body(req);
+  if (!validPushToken(b.token)) throw new HttpError(400, 'Invalid push token');
+  const ua = String(req.get('user-agent') || '').match(/VibeMessengerAndroid\/(\S{1,60})(?:.*VibeMessengerCode\/(\d{1,9}))?/);
+  const model = String(req.get('user-agent') || '').match(/Android [\d.]+; ([^;)]{1,60})/);
+  const info = {
+    version: ua?.[1] || null,
+    code: ua?.[2] ? Number(ua[2]) : null,
+    android: String(req.get('user-agent') || '').match(/Android ([\d.]{1,10})/)?.[1] || null,
+    model: model?.[1]?.replace(/ Build\/.*$/, '').trim() || null,
+    notifications: typeof b.notifications === 'boolean' ? b.notifications : null,
+  };
+  await addPushToken(req.user.id, b.token, info);
   res.json({ ok: true });
 });
 router.delete('/me/push', json, async (req, res) => {

@@ -36,6 +36,12 @@ public class PushService extends FirebaseMessagingService {
     @Override
     public void onMessageReceived(RemoteMessage remote) {
         Map<String, String> d = remote.getData();
+        // An announcement from the admin center: shown even while the app is open.
+        // (While the app is closed, Android shows these by itself.)
+        if ("notice".equals(d.get("type"))) {
+            showNotice(this, d.get("title"), d.get("body"));
+            return;
+        }
         if (!"message".equals(d.get("type"))) return;
         int chatId;
         try {
@@ -102,6 +108,26 @@ public class PushService extends FirebaseMessagingService {
         }
         try {
             c.getSystemService(NotificationManager.class).notify("chat", chatId, b.build());
+        } catch (SecurityException ignored) {
+            // notifications are turned off for the app
+        }
+    }
+
+    private static void showNotice(Context c, String title, String body) {
+        createChannel(c);
+        Intent open = new Intent(c, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent tap = PendingIntent.getActivity(c, 0, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        Notification n = new Notification.Builder(c, CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setColor(0xFF13306E)
+                .setContentTitle(title == null ? "Vibe Messenger" : title)
+                .setContentText(body == null ? "" : body)
+                .setStyle(new Notification.BigTextStyle().bigText(body == null ? "" : body))
+                .setAutoCancel(true)
+                .setContentIntent(tap)
+                .build();
+        try {
+            c.getSystemService(NotificationManager.class).notify("notice", (int) (System.currentTimeMillis() / 1000), n);
         } catch (SecurityException ignored) {
             // notifications are turned off for the app
         }
