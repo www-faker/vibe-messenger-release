@@ -33,6 +33,35 @@ if (branch !== 'main') {
 }
 const d = new Date();
 const p2 = (n) => String(n).padStart(2, '0');
+
+// The version and its "What's new" text come from changelog.json (newest first); package.json has the same version.
+const changelog = JSON.parse(fs.readFileSync(path.join(ROOT, 'changelog.json'), 'utf8'));
+const top = changelog[0];
+const pkgVersion = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+const fail = (m) => {
+  console.error(`✗ ${m}`);
+  process.exit(1);
+};
+if (!top?.version || !top.changes?.length) fail('changelog.json needs a top entry with a version and its changes.');
+if (top.version !== pkgVersion) fail(`changelog.json says ${top.version} but package.json says ${pkgVersion}. Make them the same.`);
+if (run('git', ['tag', '--list', `v${top.version}`], { capture: true }).trim())
+  fail(`v${top.version} was already released. Add a new version at the top of changelog.json (and in package.json).`);
+const builtApp = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(ROOT, 'dist', 'app-version.json'), 'utf8')).versionName || '';
+  } catch {
+    return '';
+  }
+})();
+if (!process.argv.includes('--no-pi') && !builtApp.startsWith(`${top.version}-`))
+  fail(`The Android app in dist/ is ${builtApp || 'missing'}, not ${top.version}. Build it first: npm run apk`);
+// Stamp the release date in the update log.
+if (!top.date) {
+  top.date = `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+  fs.writeFileSync(path.join(ROOT, 'changelog.json'), `${JSON.stringify(changelog, null, 2)}\n`);
+  run('git', ['commit', '-q', '-m', `Release v${top.version}`, '--', 'changelog.json']);
+}
+say(`Releasing v${top.version}…`);
 const tag = `release-${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}`;
 
 // The stage repo (CODE_REPO in this PC's .env) gets the new code too, keeping its current test link.
@@ -50,9 +79,10 @@ if (STAGE_REPO) {
 }
 say('Sending the release to the Pi…');
 run('git', ['tag', tag]);
+run('git', ['tag', `v${top.version}`]);
 run('git', ['push', '-q', 'release', 'main']);
-run('git', ['push', '-q', 'release', tag]);
-say(`Released as ${tag}`);
+run('git', ['push', '-q', 'release', tag, `v${top.version}`]);
+say(`Released v${top.version} (${tag})`);
 
 // The Android app (dist/VibeMessenger.apk, from `npm run apk`) is offered for download by the Pi's server.
 const APK = path.join(ROOT, 'dist', 'VibeMessenger.apk');

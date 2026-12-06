@@ -13,6 +13,7 @@ import { getState, updateState } from '../user-state.js';
 import { deleteAccount, requestEmailChange, sendVerification } from '../account-actions.js';
 import { validPushToken, addPushToken, removePushToken } from '../push.js';
 import { reviewLink, reviewOf } from '../reviews.js';
+import { CHANGELOG } from '../version.js';
 import { notify, disconnectUser } from '../realtime.js';
 
 const router = express.Router();
@@ -28,6 +29,8 @@ router.get('/me', async (req, res) => {
       ...user, about: st.about, emailVerified: st.emailVerified, pendingEmail: st.pendingEmail, emailOptOut: st.emailOptOut,
       hasAvatar: fs.existsSync(avatarPath(user.id)), // a photo they uploaded (not the generated initial)
       pinnedChats: st.pinnedChats || [],
+      archivedChats: st.archivedChats || [],
+      seenVersion: st.seenVersion || null,
       chatBackground: st.chatBackground || 'default',
       usernameChangedAt: st.usernameChangedAt || null,
     },
@@ -212,10 +215,42 @@ router.put('/me/pins/:chatId', json, async (req, res) => {
     const mine = new Set(q('SELECT chat_id FROM chat_members WHERE user_id = ?').all(me).map((r) => r.chat_id));
     const list = (cur.pinnedChats || []).filter((id) => id !== chatId && mine.has(id));
     if (pinned && list.length >= MAX_PINNED) throw new HttpError(400, `You can pin up to ${MAX_PINNED} chats. Unpin one first.`);
-    return { pinnedChats: pinned ? [chatId, ...list] : list };
+    // Pinning takes a chat out of the archive.
+    const archived = (cur.archivedChats || []).filter((id) => mine.has(id) && !(pinned && id === chatId));
+    return { pinnedChats: pinned ? [chatId, ...list] : list, archivedChats: archived };
   });
-  notify([me], { type: 'pins:update', pinnedChats: st.pinnedChats }); // your other devices
-  res.json({ pinnedChats: st.pinnedChats });
+  notify([me], { type: 'pins:update', pinnedChats: st.pinnedChats, archivedChats: st.archivedChats }); // your other devices
+  res.json({ pinnedChats: st.pinnedChats, archivedChats: st.archivedChats });
+});
+
+// Archive / unarchive a chat for yourself. Archived chats sit in "Archived" and stay there when new messages come,
+// without phone notifications (like WhatsApp). Archiving also unpins.
+router.put('/me/archive/:chatId', json, async (req, res) => {
+  const chatId = toId(req.params.chatId);
+  const archived = body(req).archived === true;
+  const me = req.user.id;
+  if (archived) {
+    const chat = requireMember(chatId, me);
+    if (typeof chat.dm_key === 'string' && chat.dm_key.startsWith('self:')) throw new HttpError(400, "Your private chat can't be archived");
+  }
+  const st = await updateState(me, (cur) => {
+    const mine = new Set(q('SELECT chat_id FROM chat_members WHERE user_id = ?').all(me).map((r) => r.chat_id));
+    const list = (cur.archivedChats || []).filter((id) => id !== chatId && mine.has(id));
+    return {
+      archivedChats: archived ? [chatId, ...list] : list,
+      pinnedChats: (cur.pinnedChats || []).filter((id) => mine.has(id) && !(archived && id === chatId)),
+    };
+  });
+  notify([me], { type: 'pins:update', pinnedChats: st.pinnedChats, archivedChats: st.archivedChats });
+  res.json({ pinnedChats: st.pinnedChats, archivedChats: st.archivedChats });
+});
+
+// You closed the "What's new" pop-up for this version (so it doesn't show again, on any device).
+router.put('/me/seen-version', json, async (req, res) => {
+  const version = String(body(req).version || '');
+  if (!CHANGELOG.some((e) => e.version === version)) throw new HttpError(400, 'Unknown version');
+  await updateState(req.user.id, { seenVersion: version });
+  res.json({ ok: true });
 });
 
 // Settings → "Rate the app": a review link for yourself (same page as the one in the feedback email).

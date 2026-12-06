@@ -3,7 +3,8 @@
 // This tiny Cloudflare Worker has a fixed address and forwards visitors to the current one.
 // Your PC tells it the new address on every start (POST /__link with the secret from .env).
 
-const KEY = 'current';
+// LINK_KEY (a Worker variable) lets a second Worker share the storage: the stage link uses "stage".
+const keyOf = (env) => env.LINK_KEY || 'current';
 
 export default {
   async fetch(request, env) {
@@ -15,7 +16,7 @@ export default {
         return new Response('Forbidden', { status: 403 });
       const body = await request.json().catch(() => ({}));
       if (body.url === null) {
-        await env.LINKS.put(KEY, JSON.stringify({ url: null, at: Date.now() }));
+        await env.LINKS.put(keyOf(env), JSON.stringify({ url: null, at: Date.now() }));
         return Response.json({ ok: true, url: null });
       }
       let target;
@@ -25,11 +26,11 @@ export default {
         return Response.json({ error: 'Bad url' }, { status: 400 });
       }
       if (target.protocol !== 'https:') return Response.json({ error: 'Only https links' }, { status: 400 });
-      await env.LINKS.put(KEY, JSON.stringify({ url: target.origin, at: Date.now() }));
+      await env.LINKS.put(keyOf(env), JSON.stringify({ url: target.origin, at: Date.now() }));
       return Response.json({ ok: true, url: target.origin });
     }
 
-    const saved = JSON.parse((await env.LINKS.get(KEY, { cacheTtl: 30 })) || '{}');
+    const saved = JSON.parse((await env.LINKS.get(keyOf(env), { cacheTtl: 30 })) || '{}');
     if (saved.url && (await isUp(saved.url))) {
       // Keep the path and ?query (e.g. /reset-password). The #part of a link is kept by the browser itself.
       return new Response(null, {

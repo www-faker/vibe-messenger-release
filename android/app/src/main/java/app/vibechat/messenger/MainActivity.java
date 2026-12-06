@@ -4,8 +4,10 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.NotificationManager;
 import android.content.pm.PackageManager;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.webkit.JavascriptInterface;
+import android.widget.Toast;
 import android.webkit.PermissionRequest;
 
 import com.google.firebase.messaging.FirebaseMessaging;
@@ -196,6 +198,25 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (filePick != null) filePick.onReceiveValue(null);
                 filePick = callback;
+                String[] wanted = mimeTypes(params.getAcceptTypes());
+                boolean multiple = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+                // Photos & videos: Android's photo picker (it also shows Google Photos when that's set up on the phone).
+                if (Build.VERSION.SDK_INT >= 33 && onlyMedia(wanted)) {
+                    Intent photos = new Intent(MediaStore.ACTION_PICK_IMAGES);
+                    boolean images = false, videos = false;
+                    for (String t : wanted) {
+                        if (t.startsWith("image/")) images = true;
+                        else videos = true;
+                    }
+                    if (images != videos) photos.setType(images ? "image/*" : "video/*");
+                    if (multiple) photos.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, Math.min(10, MediaStore.getPickImagesMaxLimit()));
+                    try {
+                        startActivityForResult(photos, PICK_FILES);
+                        return true;
+                    } catch (ActivityNotFoundException ignored) {
+                        // no photo picker: use the file picker below
+                    }
+                }
                 Intent pick = new Intent(Intent.ACTION_GET_CONTENT);
                 pick.addCategory(Intent.CATEGORY_OPENABLE);
                 pick.setType("*/*");
@@ -266,6 +287,12 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static boolean onlyMedia(String[] types) {
+        if (types.length == 0) return false;
+        for (String t : types) if (!t.startsWith("image/") && !t.startsWith("video/")) return false;
+        return true;
+    }
+
     private static String[] mimeTypes(String[] accept) {
         List<String> out = new ArrayList<>();
         if (accept != null)
@@ -325,10 +352,34 @@ public class MainActivity extends Activity {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::goBack);
     }
 
+    private long lastBackAt = 0;
+
+    // Back always goes one step: the messenger page closes what's on top (photo, menu, settings, chat…).
+    // Only when nothing is left: "Press back again to exit", and a second Back within 2 seconds closes the app.
     private void goBack() {
-        if (fullscreenView != null) closeFullscreen();
-        else if (!showingOffline && web.canGoBack()) web.goBack();
-        else moveTaskToBack(true); // like the home button: the app stays logged in and ready
+        if (fullscreenView != null) {
+            closeFullscreen();
+            return;
+        }
+        if (showingOffline) {
+            exitOnSecondPress();
+            return;
+        }
+        web.evaluateJavascript("typeof window.vmBack === 'function' ? window.vmBack() : null", result -> {
+            if ("true".equals(result)) return; // the page went one step back
+            if (!"false".equals(result) && web.canGoBack()) web.goBack(); // another page (e.g. reset password)
+            else exitOnSecondPress();
+        });
+    }
+
+    private void exitOnSecondPress() {
+        long now = System.currentTimeMillis();
+        if (now - lastBackAt < 2000) {
+            finish();
+        } else {
+            lastBackAt = now;
+            Toast.makeText(this, R.string.press_back_again, Toast.LENGTH_SHORT).show();
+        }
     }
 
     @Override

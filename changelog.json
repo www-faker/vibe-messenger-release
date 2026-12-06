@@ -1,0 +1,28 @@
+[
+  {
+    "version": "1.34.0",
+    "date": null,
+    "changes": [
+      "🗄️ Archive chats: long-press a chat (or use its ⋮ menu) → Archive. Archived chats wait under \"Archived\" at the top, quietly (no notifications).",
+      "📱 The phone's Back button now goes one step back (closes a photo, menu or chat) instead of closing the app. At the chat list, press Back twice to exit.",
+      "🖼️ In the app, 📎 now asks: Photos & videos (your gallery and Google Photos) or Files & documents.",
+      "📜 This update log, and a \"What's new\" message after every update.",
+      "✨ The Chats and Friends buttons now fill the whole bar.",
+      "🛠️ Fixed: \"Resend email\" on the confirm-your-email screen."
+    ]
+  },
+  {
+    "version": "1.33.0",
+    "date": "2026-12-04",
+    "changes": [
+      "🖼️ Send several photos at once: they show as a neat album. Tap to see them full screen and swipe between them.",
+      "🎤 Voice messages.",
+      "📄 Send documents: PDF, Word, Excel, PowerPoint, TXT, ZIP and more.",
+      "🗂️ See all photos, documents, voice messages and links of a chat (⋮ menu → Media, files & links).",
+      "🎨 Chat backgrounds: 9 to choose from, or your own photo (Settings → Appearance).",
+      "🔔 Sounds for new messages (can be turned off in Settings).",
+      "🔍 Search your friends.",
+      "✏️ Change your username (once every 30 days)."
+    ]
+  }
+]

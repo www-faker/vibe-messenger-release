@@ -24,6 +24,8 @@ const DEFAULTS = {
   welcomeSentAt: null,
   pushTokens: [], // Android app (Firebase) device tokens
   pinnedChats: [], // chat ids, most recently pinned first
+  archivedChats: [], // chat ids moved to "Archived" (quiet: no phone notifications)
+  seenVersion: null, // the newest version whose "What's new" pop-up this user has closed
   chatBackground: 'default', // see BACKGROUNDS in routes/account.js
   usernameChangedAt: null,
 };

@@ -26,6 +26,8 @@ Everything (accounts, messages, photos, videos, profile photos, reviews) is save
 - **Profile photos**: cropped and scaled to 125×125 px automatically, updated live for everyone
 - **Private chat**: a chat with only yourself, pinned at the top
 - **Pin chats** to the top (⋮ menu in a chat, or right-click / long-press it in the list), up to 10
+- **Archive chats** (same menus): they move into "Archived" at the top and stay quiet (no notifications, sounds or counts)
+- **Version + update log**: bottom of the chat list; after an update everyone sees "What's new" once
 - **Rate the app** (Settings, or the button in the "Do you enjoy the app?" email); reviews show in the admin center under ⭐ User experience
 - **Settings**: change photo, theme, change password (needs the old one), log out, delete account
 - **Email confirmation**: new accounts get a link by email and can use the app after opening it
@@ -133,8 +135,22 @@ and its current link on its GitHub repo by itself (one extra "link" commit on to
 
 Work and test on the PC, commit, then:
 ```bash
+npm run apk            # the app for the new version (dist/VibeMessenger.apk)
 npm run release        # tags it, sends it to the Pi over SSH, updates and restarts it there
 ```
+**Versions:** `changelog.json` (newest first) holds every version and its "What's new" text; `package.json` has the
+same version. Before a release, add the new version at the top (e.g. 1.34.0 → 1.35.0) with its changes and `"date": null`.
+`npm run release` refuses an already-released version or an app built for another version, stamps the date, commits it
+and tags `v<version>`.
+
+**Stage app ("Vibe Stage")** — a separate test app (orange icon) next to the normal one, opening the stage server:
+```bash
+npm run stage-online   # this PC's stage server + its permanent stage link (https://vibe-messenger-stage.vibechat-app.workers.dev)
+npm run apk:stage      # builds dist/VibeStage.apk; the stage site offers it in Settings ("Stage test app")
+```
+The stage link is a second Cloudflare Worker (`vibe-messenger-stage`, same code as the main one, `LINK_KEY=stage`);
+`STAGE_LINK_URL` / `STAGE_LINK_SECRET` are in this PC's `.env`. The stage app needs the Firebase Android app
+`app.vibechat.messenger.stage` in `android/app/google-services.json`.
 On the Pi the messenger is the user service `vibe-messenger` (file: `deploy/vibe-messenger.service`, in `~/.config/systemd/user/`; starts at boot, restarts if it crashes):
 `ssh vibepi 'systemctl --user status vibe-messenger'` · logs: `ssh vibepi 'journalctl --user -u vibe-messenger -f'`.
 Both links are on `vibe-messenger-link`: the Pi writes the main one (with a deploy key that can only write to that repo), the PC writes the "test version" one (`LINK_BLOCK=STAGE` in its `.env`).
@@ -143,7 +159,8 @@ Admin center of the Pi: `npm run pi-admin`, then open http://localhost:8789.
 ## Android app
 `npm run apk` builds `dist/VibeMessenger.apk` (no Android Studio needed: Android SDK in `~/.local/android-sdk`,
 JDK 21 in `~/.local/jdk-21`). The app opens the permanent link full screen, so it always reaches the current server;
-messenger pages stay in the app, other links open in the browser. Photo/video picker, back button, offline screen.
+messenger pages stay in the app, other links open in the browser. 📎 asks "Photos & videos" (Android's photo picker,
+with Google Photos) or "Files & documents"; Back closes the top thing (photo, menu, chat…), at the list press it twice to exit; offline screen.
 Code: `android/`. Signing key: `~/.local/share/vibe-messenger/` (keep it: updates must be signed with the same key).
 
 ## Notifications (Android app)

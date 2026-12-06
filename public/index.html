@@ -134,6 +134,9 @@
         <ul id="friend-list" class="list compact"></ul>
       </section>
 
+      <footer class="sidebar-footer">
+        <button id="changelog-btn" class="link-btn" type="button"><span id="app-version">v…</span> · 📜 Update log</button>
+      </footer>
     </aside>
 
     <main class="chat">
@@ -186,6 +189,7 @@
           <button id="attach-btn" class="icon-btn attach-btn" type="button" title="Send photos, videos or documents" aria-label="Send photos, videos or documents">
             <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>
           </button>
+          <input id="photo-input" type="file" accept="image/*,video/*" multiple hidden />
           <input id="file-input" type="file" accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.zip,.txt,.csv,.md" multiple hidden />
           <textarea id="composer-input" rows="1" maxlength="2000" placeholder="Write a message…"></textarea>
           <button id="voice-btn" class="icon-btn voice-btn" type="button" title="Record a voice message" aria-label="Record a voice message">
@@ -426,6 +430,20 @@
   </dialog>
 
   <!-- Media, documents, voice messages and links of one chat -->
+  <dialog id="changelog-dialog" class="dialog">
+    <div class="settings-head">
+      <h3 id="changelog-title">Update log</h3>
+      <button type="button" class="icon-btn" data-close aria-label="Close">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div id="changelog-body" class="changelog"></div>
+    <div id="changelog-actions" class="dialog-actions hidden">
+      <button type="button" id="changelog-all" class="btn">See all updates</button>
+      <button type="button" class="btn primary" data-close>Got it 👍</button>
+    </div>
+  </dialog>
+
   <dialog id="shared-dialog" class="dialog wide">
     <div class="settings-head">
       <h3 id="shared-title">Shared in this chat</h3>

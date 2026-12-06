@@ -11,6 +11,7 @@ import { notify, disconnectUser } from './realtime.js';
 import { getState, updateState, deleteState } from './user-state.js';
 import { emailProblem } from './email-check.js';
 import { sendVerifyEmail, sendEmailChangeVerify, sendResetEmail } from './mailer.js';
+import { APP_VERSION } from './version.js';
 import { onEmailVerified } from './auto-emails.js';
 
 /** Base address for links in emails: the public link if set, else this PC. */
@@ -128,7 +129,8 @@ export async function createUser({ username, email, password, verified = false }
     if (String(err.message).includes('UNIQUE')) throw new HttpError(409, 'That username or email is taken');
     throw err;
   }
-  await updateState(user.id, { emailVerified: !!verified, verifiedAt: verified ? now() : null });
+  // New accounts don't need a "What's new" pop-up for the version they signed up on.
+  await updateState(user.id, { emailVerified: !!verified, verifiedAt: verified ? now() : null, seenVersion: APP_VERSION });
   return user;
 }
 

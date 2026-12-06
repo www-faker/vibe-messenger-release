@@ -20,6 +20,7 @@ import authRoutes from './src/routes/auth.js';
 import accountRoutes from './src/routes/account.js';
 import socialRoutes from './src/routes/social.js';
 import messageRoutes, { sendChatFile, DOWNLOAD_AUDIENCE } from './src/routes/messages.js';
+import { APP_VERSION, CHANGELOG } from './src/version.js';
 import groupRoutes from './src/routes/groups.js';
 
 const app = express();
@@ -67,6 +68,17 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
+const APK_FILE = path.join(ROOT, 'dist', 'VibeMessenger.apk');
+// The normal app, and on stage (the PC) also "Vibe Stage", the test app (npm run apk:stage).
+const APPS = {
+  normal: { apk: APK_FILE, name: 'VibeMessenger.apk', version: path.join(ROOT, 'dist', 'app-version.json') },
+  stage: { apk: path.join(ROOT, 'dist', 'VibeStage.apk'), name: 'VibeStage.apk', version: path.join(ROOT, 'dist', 'stage-version.json') },
+};
+// Version + update log (public: also shown before you log in).
+// apps: which Android apps this server offers for download (stage also has "Vibe Stage").
+app.get('/api/changelog', (req, res) =>
+  res.json({ version: APP_VERSION, entries: CHANGELOG, apps: { normal: fs.existsSync(APPS.normal.apk), stage: fs.existsSync(APPS.stage.apk) } }));
+
 app.use('/api/auth', authRoutes);
 app.use('/api/reviews', reviewRoutes); // no login: the review link carries a signed token
 app.use('/api', requireUser, requireActive, accountRoutes, socialRoutes, groupRoutes, messageRoutes);
@@ -75,12 +87,13 @@ app.use('/api', () => {
 });
 
 // The Android app (built with `npm run apk`, copied to the Pi by `npm run release`).
-const APK_FILE = path.join(ROOT, 'dist', 'VibeMessenger.apk');
-app.get('/download/VibeMessenger.apk', (req, res) => {
-  if (!fs.existsSync(APK_FILE)) return res.status(404).type('text').send('The Android app is not available on this server yet.');
-  res.set({ 'Content-Type': 'application/vnd.android.package-archive', 'Cache-Control': 'no-cache' });
-  res.download(APK_FILE, 'VibeMessenger.apk');
-});
+for (const a of Object.values(APPS)) {
+  app.get(`/download/${a.name}`, (req, res) => {
+    if (!fs.existsSync(a.apk)) return res.status(404).type('text').send('The Android app is not available on this server yet.');
+    res.set({ 'Content-Type': 'application/vnd.android.package-archive', 'Cache-Control': 'no-cache' });
+    res.download(a.apk, a.name);
+  });
+}
 
 // A document downloaded by the Android app through the phone's browser (link from /api/media-link, valid 10 minutes).
 app.get('/download/file/:chatId/:file', (req, res) => {
@@ -95,18 +108,19 @@ app.get('/download/file/:chatId/:file', (req, res) => {
 
 // Newest Android app version: the app shows "A new version came out" when it's older.
 // downloadUrl is plain http on purpose: the app hands non-https links to the phone's browser, which can download files.
-const APP_VERSION_FILE = path.join(ROOT, 'dist', 'app-version.json');
+// ?app=stage: the Vibe Stage app asks about its own newest build.
 app.get('/download/app-version.json', (req, res) => {
   res.set('Cache-Control', 'no-store');
+  const a = req.query.app === 'stage' ? APPS.stage : APPS.normal;
   let v;
   try {
-    v = JSON.parse(fs.readFileSync(APP_VERSION_FILE, 'utf8'));
+    v = JSON.parse(fs.readFileSync(a.version, 'utf8'));
   } catch {
     return res.status(404).json({ error: 'No app version yet' });
   }
-  if (!fs.existsSync(APK_FILE)) return res.status(404).json({ error: 'No app yet' });
+  if (!fs.existsSync(a.apk)) return res.status(404).json({ error: 'No app yet' });
   const base = (PUBLIC_URL || originOf(req)).replace(/^https:/, 'http:');
-  res.json({ versionCode: Number(v.versionCode) || 0, versionName: String(v.versionName || ''), downloadUrl: `${base}/download/VibeMessenger.apk` });
+  res.json({ versionCode: Number(v.versionCode) || 0, versionName: String(v.versionName || ''), downloadUrl: `${base}/download/${a.name}` });
 });
 
 // The website itself (HTML/CSS/JS)

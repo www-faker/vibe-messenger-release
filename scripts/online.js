@@ -1,5 +1,6 @@
 // npm run online   → starts the messenger + a Cloudflare quick tunnel, and points your permanent link at it.
 // npm run online:dev → the same, but the server restarts by itself when you edit the code.
+// npm run stage-online → online:dev with the stage link (STAGE_LINK_URL), for the Vibe Stage app.
 //
 // What it does:
 //  1. starts `cloudflared tunnel --url http://localhost:PORT` and waits for its new *.trycloudflare.com address
@@ -17,8 +18,10 @@ import { publishCode } from './code-repo-link.js';
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.PORT) || 8787;
 const METRICS = `127.0.0.1:${Number(process.env.TUNNEL_METRICS_PORT) || 20241}`;
-const LINK_URL = (process.env.LINK_URL || '').trim().replace(/\/+$/, '');
-const LINK_SECRET = (process.env.LINK_SECRET || '').trim();
+// --stage (npm run stage-online): use the stage link (STAGE_LINK_URL/STAGE_LINK_SECRET), which the Vibe Stage app opens.
+const STAGE_LINK = process.argv.includes('--stage');
+const LINK_URL = ((STAGE_LINK ? process.env.STAGE_LINK_URL : process.env.LINK_URL) || '').trim().replace(/\/+$/, '');
+const LINK_SECRET = ((STAGE_LINK ? process.env.STAGE_LINK_SECRET : process.env.LINK_SECRET) || '').trim();
 const DEV = process.argv.includes('--dev');
 
 const say = (msg) => console.log(`\x1b[36m[online]\x1b[0m ${msg}`);

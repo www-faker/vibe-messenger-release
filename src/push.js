@@ -118,5 +118,7 @@ export function pushNewMessage(message, memberIds) {
     body: body.length > 300 ? `${body.slice(0, 300)}…` : body,
     chatName: chat.is_group ? chat.name : message.sender,
   };
-  pushToUsers(memberIds.filter((id) => id !== message.senderId), data).catch(() => {});
+  // Archived chats are quiet: no phone notification.
+  const to = memberIds.filter((id) => id !== message.senderId && !getState(id).archivedChats?.includes(message.chatId));
+  pushToUsers(to, data).catch(() => {});
 }

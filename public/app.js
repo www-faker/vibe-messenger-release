@@ -432,6 +432,7 @@ async function startApp(user) {
   }
   connectWs();
   setUpAndroidPush();
+  loadChangelog();
   const openId = Number(new URLSearchParams(location.search).get('chat'));
   if (openId) {
     history.replaceState(null, '', location.pathname); // opened from a notification
@@ -443,6 +444,46 @@ function renderMe() {
   $('#me-name').textContent = state.me.username;
   $('#me-avatar-wrap').replaceChildren(avatar(state.me));
 }
+
+/* ===================== Version, update log, "What's new" ===================== */
+let changelog = null;
+async function loadChangelog() {
+  try {
+    changelog = await api('/changelog');
+  } catch {
+    return;
+  }
+  $('#app-version').textContent = `v${changelog.version}`;
+  // After an update: show what's new once (closing it is remembered on the server, for all your devices).
+  const latest = changelog.entries[0];
+  if (latest && state.me && state.me.seenVersion !== latest.version) showChangelog(true);
+}
+function changelogEntry(e, isNew) {
+  const when = e.date ? new Date(`${e.date}T12:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : 'Not released yet (stage)';
+  return el('section', {},
+    el('h5', {}, `Version ${e.version}`, isNew ? el('span', { class: 'whats-new-tag', text: 'NEW' }) : null),
+    el('div', { class: 'muted', text: when }),
+    el('ul', {}, ...e.changes.map((c) => el('li', { text: c }))));
+}
+function showChangelog(whatsNew = false) {
+  if (!changelog) return;
+  const [latest] = changelog.entries;
+  $('#changelog-title').textContent = whatsNew ? "✨ What's new" : '📜 Update log';
+  $('#changelog-body').replaceChildren(...(whatsNew ? [changelogEntry(latest, true)] : changelog.entries.map((e, i) => changelogEntry(e, i === 0))));
+  $('#changelog-actions').classList.toggle('hidden', !whatsNew);
+  const dlg = $('#changelog-dialog');
+  if (whatsNew) dlg.dataset.whatsNew = latest.version; // kept when you switch to "See all updates"
+  if (!dlg.open) dlg.showModal();
+}
+$('#changelog-btn').addEventListener('click', () => showChangelog(false));
+$('#changelog-all').addEventListener('click', () => showChangelog(false));
+$('#changelog-dialog').addEventListener('close', () => {
+  const version = $('#changelog-dialog').dataset.whatsNew;
+  $('#changelog-dialog').dataset.whatsNew = '';
+  if (!version || !state.me || state.me.seenVersion === version) return;
+  state.me.seenVersion = version;
+  api('/me/seen-version', { method: 'PUT', body: { version } }).catch(() => {});
+});
 
 /* ===================== Sidebar tabs ===================== */
 function setTab(tab) {
@@ -456,21 +497,67 @@ function showView(view) {
   $('#empty-state').classList.toggle('hidden', view !== 'empty');
   $('#chat-view').classList.toggle('hidden', view !== 'chat');
   $('#app-view').classList.toggle('chat-open', view !== 'empty');
-  // On phones, opening a chat adds a history step so the Back button/gesture returns to the list.
-  if (view !== 'empty' && narrowScreen.matches && !history.state?.vmOpen) history.pushState({ vmOpen: true }, '');
-  else if (view === 'empty' && history.state?.vmOpen) history.back();
+  // On phones, an open chat is a "back step": Back returns to the list.
+  if (view !== 'empty') ensureBackStep();
+  else setTimeout(dropBackStep, 0);
 }
 
+/* ---------- Back button / gesture: always one step back ----------
+   Whatever is open on top (a menu, settings, the photo viewer, a chat on a phone) is closed first.
+   Browsers: while something is open there is exactly one extra history entry, so Back closes it.
+   Android app: the app calls window.vmBack() and only leaves the app when it returns false. */
+const topDialog = () => [...document.querySelectorAll('dialog[open]')].pop();
+const layersOpen = () => !!topDialog() || !!(state.activeId && narrowScreen.matches);
+let droppingStep = false;
+function ensureBackStep() {
+  if (layersOpen() && !history.state?.vmBack) history.pushState({ vmBack: true }, '');
+}
+function dropBackStep() {
+  if (history.state?.vmBack && !layersOpen()) {
+    droppingStep = true;
+    history.back();
+  }
+}
+// Closes the top thing. Returns false when there was nothing left to close (the app may then exit).
+window.vmBack = () => {
+  const dlg = topDialog();
+  if (dlg) {
+    dlg.close();
+    return true;
+  }
+  if (state.activeId && narrowScreen.matches) {
+    closeChat();
+    return true;
+  }
+  if (!state.me || $('#app-view').classList.contains('hidden')) return false;
+  if (state.showArchived) {
+    state.showArchived = false;
+    renderChatList();
+    return true;
+  }
+  if (!$('#tab-friends').classList.contains('hidden')) {
+    setTab('chats');
+    return true;
+  }
+  return false;
+};
 window.addEventListener('popstate', () => {
-  const openDialog = document.querySelector('dialog[open]');
-  if (openDialog) {
-    // Back closes the open menu/dialog first and keeps the chat open.
-    openDialog.close();
-    if (state.activeId) history.pushState({ vmOpen: true }, '');
+  if (droppingStep) {
+    droppingStep = false;
     return;
   }
-  if (state.activeId) closeChat();
+  window.vmBack();
+  ensureBackStep(); // something is still open: keep one step for it
 });
+// Every dialog (menus, settings, photo viewer…) is a back step too.
+const nativeShowModal = HTMLDialogElement.prototype.showModal;
+HTMLDialogElement.prototype.showModal = function showModal() {
+  nativeShowModal.call(this);
+  ensureBackStep();
+};
+document.addEventListener('close', (e) => {
+  if (e.target instanceof HTMLDialogElement) setTimeout(dropBackStep, 0);
+}, true);
 
 /* ===================== Chats ===================== */
 async function loadChats() {
@@ -486,12 +573,31 @@ function renderChatList() {
   const list = $('#chat-list');
   // Your private chat is always on top, then the chats you pinned (newest pin first), then the rest by latest activity.
   const pins = pinnedIds();
+  const archived = archivedIds();
+  if (!archived.length) state.showArchived = false;
   const pinRank = (c) => (c.isSelf ? -1 : pins.includes(c.id) ? pins.indexOf(c.id) : Infinity);
-  const chats = [...state.chats.values()].sort((a, b) => pinRank(a) - pinRank(b) || chatActivity(b) - chatActivity(a));
+  const chats = [...state.chats.values()]
+    .filter((c) => archived.includes(c.id) === !!state.showArchived)
+    .sort((a, b) => pinRank(a) - pinRank(b) || chatActivity(b) - chatActivity(a));
+  // Top row: "Archived (n)" in the normal list, or "← Back to chats" inside the archive.
+  let head = null;
+  if (state.showArchived) {
+    head = el('li', { class: 'archive-row back', onclick: () => { state.showArchived = false; renderChatList(); } },
+      el('span', { class: 'archive-icon', text: '←' }),
+      el('span', { class: 'archive-name', text: 'Archived' }),
+      el('span', { class: 'small-text', text: '🔕 quiet' }));
+  } else if (archived.length) {
+    const unreadChats = archived.filter((id) => state.unread.get(id)).length;
+    head = el('li', { class: 'archive-row', onclick: () => { state.showArchived = true; renderChatList(); $('#chat-list').scrollTop = 0; } },
+      el('span', { class: 'archive-icon', text: '🗄️' }),
+      el('span', { class: 'archive-name', text: 'Archived' }),
+      unreadChats ? el('span', { class: 'archive-count unread', text: String(unreadChats) }) : el('span', { class: 'archive-count', text: String(archived.length) }));
+  }
   if (!chats.length) {
-    list.replaceChildren(el('li', { class: 'empty', text: 'No chats yet. Add a friend, then message them or start a group!' }));
+    list.replaceChildren(head || '', el('li', { class: 'empty', text: 'No chats yet. Add a friend, then message them or start a group!' }));
   } else {
     list.replaceChildren(
+      ...(head ? [head] : []),
       ...chats.map((chat) => {
         const last = chat.lastMessage;
         let preview = chat.isSelf ? 'Messages, photos and files just for you' : chat.isGroup ? `${chat.members.length} members` : 'Say hi 👋';
@@ -509,7 +615,7 @@ function renderChatList() {
             oncontextmenu: (e) => {
               if (chat.isSelf) return;
               e.preventDefault();
-              openSheet(chatName(chat), [pinMenuItem(chat)]);
+              openSheet(chatName(chat), [pinMenuItem(chat), archiveMenuItem(chat)]);
             },
           },
           chatAvatar(chat),
@@ -542,8 +648,9 @@ function pinMenuItem(chat) {
 }
 async function setPinned(chatId, pinned) {
   try {
-    const { pinnedChats } = await api(`/me/pins/${chatId}`, { method: 'PUT', body: { pinned } });
-    state.me.pinnedChats = pinnedChats;
+    const r = await api(`/me/pins/${chatId}`, { method: 'PUT', body: { pinned } });
+    state.me.pinnedChats = r.pinnedChats;
+    state.me.archivedChats = r.archivedChats;
     renderChatList();
     toast(pinned ? 'Chat pinned to the top' : 'Chat unpinned');
   } catch (err) {
@@ -551,8 +658,33 @@ async function setPinned(chatId, pinned) {
   }
 }
 
+/* ---------- archived chats ---------- */
+function archivedIds() {
+  return (state.me?.archivedChats || []).filter((id) => state.chats.has(id));
+}
+const isArchived = (chatId) => archivedIds().includes(chatId);
+function archiveMenuItem(chat) {
+  const archived = isArchived(chat.id);
+  return [archived ? '📤 Unarchive chat' : '🗄️ Archive chat', () => setArchived(chat.id, !archived)];
+}
+async function setArchived(chatId, archived) {
+  try {
+    const r = await api(`/me/archive/${chatId}`, { method: 'PUT', body: { archived } });
+    state.me.pinnedChats = r.pinnedChats;
+    state.me.archivedChats = r.archivedChats;
+    // On a phone, archiving the open chat takes you back to the list.
+    if (archived && state.activeId === chatId && narrowScreen.matches) closeChat();
+    renderChatList();
+    if (state.activeId) renderChatHeader();
+    toast(archived ? 'Chat archived. Find it under "Archived" at the top.' : 'Chat unarchived');
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
 function updateTitle() {
-  const total = [...state.unread.values()].reduce((a, b) => a + b, 0);
+  // Archived chats are quiet: they don't count in the tab title.
+  const total = [...state.unread].filter(([id]) => !isArchived(id)).reduce((a, [, n]) => a + n, 0);
   document.title = total ? `(${total}) Vibe Messenger` : 'Vibe Messenger';
 }
 
@@ -586,6 +718,7 @@ $('#chat-menu-btn').addEventListener('click', () => {
   if (chat.isGroup) {
     openSheet(chat.name, [
       pinMenuItem(chat),
+      archiveMenuItem(chat),
       ['🗂️ Media, files & links', () => openShared(chat.id)],
       ['ℹ️ Group info', () => openGroupInfo(chat.id)],
       ['🖼️ Change group photo', () => pickGroupPhoto(chat.id)],
@@ -596,7 +729,7 @@ $('#chat-menu-btn').addEventListener('click', () => {
   } else {
     const other = chat.members.find((m) => m.id !== state.me.id);
     if (chat.isSelf) return openSheet(chatName(chat), [['🗂️ Media, files & links', () => openShared(chat.id)]]);
-    openSheet(chatName(chat), [pinMenuItem(chat), ['🗂️ Media, files & links', () => openShared(chat.id)], ['👤 View profile', () => openProfile(other?.id)]]);
+    openSheet(chatName(chat), [pinMenuItem(chat), archiveMenuItem(chat), ['🗂️ Media, files & links', () => openShared(chat.id)], ['👤 View profile', () => openProfile(other?.id)]]);
   }
 });
 
@@ -971,7 +1104,7 @@ function applyMessage(msg, isNew = false) {
     state.unread.set(msg.chatId, (state.unread.get(msg.chatId) || 0) + 1);
   }
   // In the Android app in the background the phone's notification already makes a sound.
-  if (isNew && msg.senderId !== state.me.id && !(appUa && document.hidden)) playSound(viewing ? 'soft' : 'chime');
+  if (isNew && msg.senderId !== state.me.id && !isArchived(msg.chatId) && !(appUa && document.hidden)) playSound(viewing ? 'soft' : 'chime');
   if (state.activeId === msg.chatId) renderMessages(isNew && msg.senderId === state.me.id ? 'bottom' : 'auto');
   if (state.editingId === msg.id && msg.deleted) cancelEdit();
   renderChatList();
@@ -1151,12 +1284,21 @@ function removeMessage(m) {
 const DOC_EXTS = ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf', 'zip', 'txt', 'csv', 'md'];
 const LIMIT_DOC = 25 * 1024 * 1024;
 const MAX_FILES = 10;
-$('#attach-btn').addEventListener('click', () => $('#file-input').click());
-$('#file-input').addEventListener('change', (e) => {
-  const files = [...e.target.files];
-  e.target.value = '';
-  addAttachments(files);
+// In the Android app 📎 asks first: the photo picker (gallery + Google Photos) or the file picker (documents).
+$('#attach-btn').addEventListener('click', () => {
+  if (!appUa) return $('#file-input').click();
+  openSheet('Send…', [
+    ['🖼️ Photos & videos', () => $('#photo-input').click()],
+    ['📄 Files & documents', () => $('#file-input').click()],
+  ]);
 });
+for (const id of ['#file-input', '#photo-input']) {
+  $(id).addEventListener('change', (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    addAttachments(files);
+  });
+}
 $('#attach-remove').addEventListener('click', clearAttachment);
 
 // Paste screenshots straight into the message box.
@@ -2130,6 +2272,7 @@ function handleEvent(ev) {
     case 'pins:update':
       if (state.me) {
         state.me.pinnedChats = ev.pinnedChats || [];
+        if (ev.archivedChats) state.me.archivedChats = ev.archivedChats;
         renderChatList();
       }
       break;
@@ -2604,7 +2747,7 @@ let updateDismissed = false;
 async function checkAppUpdate() {
   if (!appUa || updateDismissed) return;
   try {
-    const res = await fetch('/download/app-version.json', { cache: 'no-store' });
+    const res = await fetch(`/download/app-version.json${/stage/.test(appUa[1]) ? '?app=stage' : ''}`, { cache: 'no-store' });
     if (!res.ok) return;
     const latest = await res.json();
     const myCode = Number(appUa[2]) || 0;
@@ -2628,11 +2771,19 @@ document.addEventListener('visibilitychange', () => document.visibilityState ===
 (function offerAndroidApp() {
   const ua = navigator.userAgent;
   if (/VibeMessengerAndroid/.test(ua) || /iPhone|iPad|iPod/.test(ua)) return;
-  fetch('/download/VibeMessenger.apk', { method: 'HEAD', cache: 'no-store' })
-    .then((r) => {
-      if (r.ok) $$('.get-app-link, .get-app-section').forEach((n) => n.classList.remove('hidden'));
-    })
-    .catch(() => {});
+  const show = () => $$('.get-app-link, .get-app-section').forEach((n) => n.classList.remove('hidden'));
+  // Stage (the PC) offers "Vibe Stage", the test app that opens the stage server.
+  fetch('/api/changelog', { cache: 'no-store' }).then((r) => r.json()).then(({ apps = {} }) => {
+    if (apps.stage) {
+      $$('.get-app-link, .get-app-section a').forEach((a) => (a.href = '/download/VibeStage.apk'));
+      $('.get-app-link').textContent = '🧪 Get the stage test app (Vibe Stage)';
+      $('.get-app-section h4').textContent = '🧪 Stage test app';
+      $('.get-app-section p').textContent = 'Vibe Stage is a separate test app (orange icon) that opens this stage server. It can be installed next to the normal Vibe Messenger.';
+      $('.get-app-section a').textContent = 'Download Vibe Stage';
+      return show();
+    }
+    if (apps.normal) show();
+  }).catch(() => {});
 })();
 
 /* ===================== Boot ===================== */

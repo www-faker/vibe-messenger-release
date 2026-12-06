@@ -7,17 +7,21 @@ plugins {
 }
 
 val keyDir = File(System.getProperty("user.home"), ".local/share/vibe-messenger")
+// -PvibeStage=true builds "Vibe Stage": a separate app (own package, orange icon) for testing the stage server.
+val stage = (findProperty("vibeStage") as String?) == "true"
 
 android {
     namespace = "app.vibechat.messenger"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "app.vibechat.messenger"
+        applicationId = if (stage) "app.vibechat.messenger.stage" else "app.vibechat.messenger"
         minSdk = 26
         targetSdk = 36
         versionCode = (findProperty("vibeVersionCode") as String?)?.toInt() ?: 1
         versionName = (findProperty("vibeVersionName") as String?) ?: "dev"
+        resValue("string", "app_name", if (stage) "Vibe Stage" else "Vibe Messenger")
+        resValue("color", "launcher_bg", if (stage) "#FFE8590C" else "#FF13306E")
         resValue("string", "start_url", (findProperty("vibeAppUrl") as String?) ?: "https://vibe-messenger.vibechat-app.workers.dev")
     }
 
