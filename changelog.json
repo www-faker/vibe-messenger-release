@@ -1,7 +1,7 @@
 [
   {
     "version": "2.0.0",
-    "date": null,
+    "date": "2026-12-28",
     "changes": [
       "Text you haven't sent now stays in its own chat.",
       "Changing your password logs out your other devices right away.",
