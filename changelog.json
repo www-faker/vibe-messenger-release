@@ -1,5 +1,17 @@
 [
   {
+    "version": "2.0.0",
+    "date": null,
+    "changes": [
+      "Text you haven't sent now stays in its own chat.",
+      "Changing your password logs out your other devices right away.",
+      "Unread numbers stay after you close and reopen the app.",
+      "A voice message that fails to send can be sent again.",
+      "The app finds the server again by itself after a restart.",
+      "Smaller fixes: notifications, text files, links and editing messages."
+    ]
+  },
+  {
     "version": "1.34.0",
     "date": "2026-12-06",
     "changes": [

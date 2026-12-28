@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
+import android.service.notification.StatusBarNotification;
 
 import com.google.firebase.messaging.FirebaseMessagingService;
 import com.google.firebase.messaging.RemoteMessage;
@@ -79,6 +80,8 @@ public class PushService extends FirebaseMessagingService {
         List<String> recent;
         synchronized (lines) {
             recent = lines.computeIfAbsent(chatId, k -> new ArrayList<>());
+            // Swiped away (or tapped)? Then start fresh instead of listing old messages again.
+            if (!isShowing(c, chatId)) recent.clear();
             recent.add(title.contains(" · ") ? title.substring(0, title.indexOf(" · ")) + ": " + body : body);
             while (recent.size() > MAX_LINES) recent.remove(0);
             recent = new ArrayList<>(recent);
@@ -111,6 +114,12 @@ public class PushService extends FirebaseMessagingService {
         } catch (SecurityException ignored) {
             // notifications are turned off for the app
         }
+    }
+
+    private static boolean isShowing(Context c, int chatId) {
+        for (StatusBarNotification n : c.getSystemService(NotificationManager.class).getActiveNotifications())
+            if (n.getId() == chatId && "chat".equals(n.getTag())) return true;
+        return false;
     }
 
     private static void showNotice(Context c, String title, String body) {

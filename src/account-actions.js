@@ -87,10 +87,11 @@ export async function deleteMessage(messageId) {
 
 /* ---------------------------- sessions ---------------------------- */
 /** Logs the user out everywhere: deletes refresh tokens and closes live connections. */
-export function endSessions(id, code, reason) {
+export async function endSessions(id, code, reason) {
   q('DELETE FROM refresh_tokens WHERE user_id = ?').run(id);
+  // Logged-out phones stop getting notifications, and tokens already handed out stop working.
+  await updateState(id, (st) => ({ pushTokens: [], tokenGen: (st.tokenGen || 0) + 1 }));
   disconnectUser(id, code, reason);
-  updateState(id, { pushTokens: [] }).catch(() => {}); // logged-out phones stop getting notifications
 }
 
 export async function setPassword(id, password) {
@@ -99,13 +100,13 @@ export async function setPassword(id, password) {
   validatePassword(password, user.username, user.email);
   const { hash, salt } = await hashPassword(password);
   q('UPDATE users SET password_hash = ?, salt = ? WHERE id = ?').run(hash, salt, id);
-  endSessions(id);
+  await endSessions(id);
 }
 
 export async function banUser(id, reason, by = 'admin') {
   if (!q('SELECT 1 FROM users WHERE id = ?').get(id)) throw new HttpError(404, 'User not found');
   await updateState(id, { banned: { reason: String(reason || '').trim().slice(0, 300), at: now(), by } });
-  endSessions(id, 4003, 'banned');
+  await endSessions(id, 4003, 'banned');
 }
 export const unbanUser = (id) => updateState(id, { banned: null });
 
@@ -130,7 +131,8 @@ export async function createUser({ username, email, password, verified = false }
     throw err;
   }
   // New accounts don't need a "What's new" pop-up for the version they signed up on.
-  await updateState(user.id, { emailVerified: !!verified, verifiedAt: verified ? now() : null, seenVersion: APP_VERSION });
+  const readBase = q('SELECT MAX(id) AS n FROM messages').get().n || 0;
+  await updateState(user.id, { emailVerified: !!verified, verifiedAt: verified ? now() : null, seenVersion: APP_VERSION, readBase });
   return user;
 }
 

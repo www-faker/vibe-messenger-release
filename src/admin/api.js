@@ -274,8 +274,8 @@ router.post('/users/:id/send-verification', async (req, res) => {
   const r = await sendVerification(user(req.params.id));
   res.json({ ok: true, sent: r.sent, message: r.sent ? 'Verification email sent.' : "Email isn't set up: the link was printed in the server window." });
 });
-router.post('/users/:id/logout', (req, res) => {
-  endSessions(user(req.params.id).id);
+router.post('/users/:id/logout', async (req, res) => {
+  await endSessions(user(req.params.id).id);
   res.json({ ok: true });
 });
 router.post('/users/:id/clear-about', async (req, res) => {

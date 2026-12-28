@@ -178,7 +178,7 @@ export function clearAuthCookies(req, res) {
 
 // Log the user in on this device: new access JWT + new (rotated) refresh token.
 export function issueTokens(req, res, user, familyId = crypto.randomUUID()) {
-  const access = signToken({ sub: String(user.id), name: user.username }, ACCESS_TTL_SEC, JWT_ISSUER);
+  const access = signToken({ sub: String(user.id), name: user.username, g: getState(user.id).tokenGen || 0 }, ACCESS_TTL_SEC, JWT_ISSUER);
   const refresh = crypto.randomBytes(32).toString('hex');
   q('DELETE FROM refresh_tokens WHERE user_id = ? AND expires_at < ?').run(user.id, now());
   q('INSERT INTO refresh_tokens (token_hash, user_id, family_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?)').run(
@@ -191,11 +191,11 @@ export function issueTokens(req, res, user, familyId = crypto.randomUUID()) {
   res.json({ user: { id: user.id, username: user.username, email: user.email, emailVerified: st.emailVerified, pendingEmail: st.pendingEmail } });
 }
 
-// Stateless identity check from the access JWT (no database lookup).
+// Identity check from the access JWT. `g` is raised when the password changes, so older logins stop working at once.
 export function userFromRequest(req) {
   const token = parseCookies(req.headers.cookie)[cookieNames(req).access];
   const p = token ? verifyToken(token, JWT_ISSUER) : null;
-  return p ? { id: p.id, username: p.name } : null;
+  return p && (p.g || 0) === (getState(p.id).tokenGen || 0) ? { id: p.id, username: p.name } : null;
 }
 
 export function requireUser(req, res, next) {

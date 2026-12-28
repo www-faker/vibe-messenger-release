@@ -8,6 +8,7 @@ import {
 } from '../chat-data.js';
 import { chatDir, removeQuietly } from '../files.js';
 import { notify } from '../realtime.js';
+import { getState, updateState } from '../user-state.js';
 
 const router = express.Router();
 router.use(express.json({ limit: '16kb' }));
@@ -90,8 +91,11 @@ router.delete('/friends/:id', (req, res) => {
 
 /* ------------------------------- chats ---------------------------- */
 
-router.get('/chats', (req, res) => {
+router.get('/chats', async (req, res) => {
   const me = req.user.id;
+  let st = getState(me);
+  // First time with unread counts: everything that already exists counts as read.
+  if (st.readBase == null) st = await updateState(me, { readBase: q('SELECT MAX(id) AS n FROM messages').get().n || 0 });
   const chats = q(
     `SELECT c.id, c.name, c.is_group, c.dm_key, c.created_by, c.created_at
      FROM chats c JOIN chat_members cm ON cm.chat_id = c.id WHERE cm.user_id = ?`,
@@ -110,9 +114,29 @@ router.get('/chats', (req, res) => {
        WHERE m.id IN (SELECT MAX(id) FROM messages WHERE chat_id IN (SELECT chat_id FROM chat_members WHERE user_id = ?) GROUP BY chat_id)`,
     ).all(me).map((r) => [r.chat_id, r]),
   );
-  const out = chats.map((c) => shapeChat(c, members.get(c.id) || [], lasts.get(c.id)));
+  const unread = q(
+    `SELECT COUNT(*) AS n FROM messages m JOIN chat_members cm ON cm.chat_id = m.chat_id AND cm.user_id = $me
+     WHERE m.chat_id = $chat AND m.id > $after AND m.sender_id != $me AND m.deleted = 0 AND m.created_at >= cm.joined_at`,
+  );
+  const out = chats.map((c) => ({
+    ...shapeChat(c, members.get(c.id) || [], lasts.get(c.id)),
+    unread: unread.get({ me, chat: c.id, after: Math.max(st.readBase, st.lastRead?.[c.id] || 0) }).n,
+  }));
   out.sort((a, b) => (b.lastMessage?.createdAt ?? b.createdAt) - (a.lastMessage?.createdAt ?? a.createdAt));
   res.json({ chats: out });
+});
+
+// You've seen everything in this chat (also clears the number on your other devices).
+router.put('/chats/:id/read', async (req, res) => {
+  const me = req.user.id;
+  const chatId = toId(req.params.id);
+  requireMember(chatId, me);
+  const last = q('SELECT MAX(id) AS n FROM messages WHERE chat_id = ?').get(chatId).n || 0;
+  if ((getState(me).lastRead?.[chatId] || 0) < last) {
+    await updateState(me, (st) => ({ lastRead: { ...st.lastRead, [chatId]: last } }));
+    notify([me], { type: 'chat:read', chatId });
+  }
+  res.json({ ok: true });
 });
 
 // Get or create a chat by its unique key ("a:b" for two friends, "self:id" for the private chat).

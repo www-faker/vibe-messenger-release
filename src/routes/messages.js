@@ -35,12 +35,15 @@ function prepareSend(me, chatId) {
   const [max, windowMs] = LIMITS.messages;
   const { n } = q('SELECT COUNT(*) AS n FROM messages WHERE sender_id = ? AND created_at > ?').get(me.id, now() - windowMs);
   if (n >= max) throw new HttpError(429, "You're sending messages too fast. Slow down a little.");
-  const members = memberIds(chatId);
-  if (!chatRow.is_group) {
-    const otherId = members.find((id) => id !== me.id);
-    if (otherId && !areFriends(me.id, otherId)) throw new HttpError(403, 'You are no longer friends with this person');
-  }
-  return members;
+  if (!chatRow.is_group) requireStillFriends(me.id, chatId);
+  return memberIds(chatId);
+}
+
+// Direct chats: writing (new or edited) needs you to still be friends.
+function requireStillFriends(me, chatId) {
+  if (requireMember(chatId, me).is_group) return;
+  const otherId = memberIds(chatId).find((id) => id !== me);
+  if (otherId && !areFriends(me, otherId)) throw new HttpError(403, 'You are no longer friends with this person');
 }
 
 function insertMessage(me, chatId, content, members) {
@@ -100,7 +103,8 @@ function documentType(b, name) {
     default: { // txt, csv, md: must be readable text
       if (b.includes(0)) return null;
       try {
-        new TextDecoder('utf-8', { fatal: true }).decode(b.subarray(0, Math.max(0, b.length - 4)));
+        // stream: a letter cut in half at the end of the first 4 KB is not an error
+        new TextDecoder('utf-8', { fatal: true }).decode(b, { stream: true });
         return type;
       } catch {
         return null;
@@ -214,9 +218,18 @@ router.get('/media-link/:chatId/:file', (req, res) => {
 });
 
 /* ------------------- shared in this chat (media page) ------------------- */
+// "see https://x.org/a)." → the ")." belongs to the sentence; "/Mercury_(planet)" keeps its bracket.
+function trimUrl(url) {
+  const open = { ')': '(', ']': '[', '}': '{' };
+  for (;;) {
+    const last = url.at(-1);
+    if ('.,;:!?'.includes(last) || (open[last] && url.split(open[last]).length < url.split(last).length)) url = url.slice(0, -1);
+    else return url;
+  }
+}
 // Links found in a message's text (http/https only; trailing punctuation is not part of the link).
 export function findLinks(text) {
-  return [...String(text || '').matchAll(/https?:\/\/[^\s<>"'`]+/gi)].map((m) => m[0].replace(/[.,;:!?)\]}]+$/, '')).filter((u) => {
+  return [...String(text || '').matchAll(/https?:\/\/[^\s<>"'`]+/gi)].map((m) => trimUrl(m[0])).filter((u) => {
     try {
       return ['http:', 'https:'].includes(new URL(u).protocol);
     } catch {
@@ -262,6 +275,7 @@ router.patch('/messages/:id', json, (req, res) => {
   const row = ownMessage(req.user, id);
   const { media } = parseContent(row.content);
   const text = cleanText(body(req).content, { allowEmpty: !!media }); // a photo can have no caption
+  requireStillFriends(req.user.id, row.chat_id); // editing would be a way to keep writing to someone who removed you
   q('UPDATE messages SET content = ?, edited_at = ? WHERE id = ?').run(packContent(text, media), now(), id);
   const message = loadMessage(id);
   notify(memberIds(row.chat_id), { type: 'message:edit', message });

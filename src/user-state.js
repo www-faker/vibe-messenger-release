@@ -28,6 +28,9 @@ const DEFAULTS = {
   seenVersion: null, // the newest version whose "What's new" pop-up this user has closed
   chatBackground: 'default', // see BACKGROUNDS in routes/account.js
   usernameChangedAt: null,
+  tokenGen: 0, // raised to end every login (password change, ban, admin "log out")
+  readBase: null, // unread counts: messages up to this id count as read in every chat
+  lastRead: {}, // chatId -> newest message id you have seen
 };
 const file = (id) => path.join(DIRS.profiles, `${Number(id)}.json`);
 const cache = new Map(); // id -> state (files only change through this module)

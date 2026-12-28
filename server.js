@@ -77,7 +77,7 @@ const APPS = {
 // Version + update log (public: also shown before you log in).
 // apps: which Android apps this server offers for download (stage also has "Vibe Stage").
 app.get('/api/changelog', (req, res) =>
-  res.json({ version: APP_VERSION, entries: CHANGELOG, apps: { normal: fs.existsSync(APPS.normal.apk), stage: fs.existsSync(APPS.stage.apk) } }));
+  res.json({ version: APP_VERSION, entries: CHANGELOG, home: PUBLIC_URL, apps: { normal: fs.existsSync(APPS.normal.apk), stage: fs.existsSync(APPS.stage.apk) } }));
 
 app.use('/api/auth', authRoutes);
 app.use('/api/reviews', reviewRoutes); // no login: the review link carries a signed token

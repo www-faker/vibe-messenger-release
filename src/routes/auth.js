@@ -10,7 +10,7 @@ import {
   LIMITS, EMAIL_RE, VERIFY_AUDIENCE, EMAIL_CHANGE_AUDIENCE, REFRESH_GRACE_MS, RESET_TTL_SEC, RESET_AUDIENCE, PUBLIC_URL, MAIL_READY,
 } from '../config.js';
 import { sendResetEmail, sendEmailChangedNotice } from '../mailer.js';
-import { createUser, sendVerification, markVerified, applyEmailChange } from '../account-actions.js';
+import { createUser, sendVerification, markVerified, applyEmailChange, endSessions } from '../account-actions.js';
 import { getState, updateState } from '../user-state.js';
 import { onEmailVerified } from '../auto-emails.js';
 import { notify } from '../realtime.js';
@@ -164,9 +164,9 @@ router.post('/reset', async (req, res) => {
   const { hash, salt } = await hashPassword(password);
   tx(() => {
     q('UPDATE users SET password_hash = ?, salt = ? WHERE id = ?').run(hash, salt, user.id);
-    q('DELETE FROM refresh_tokens WHERE user_id = ?').run(user.id); // log out everywhere
     q('DELETE FROM rate_events WHERE key IN (?, ?)').run(`login-id:${user.username.toLowerCase()}`, `login-id:${user.email}`);
   });
+  await endSessions(user.id, 4004, 'Password changed'); // log out everywhere
   issueTokens(req, res, user);
 });
 

@@ -10,7 +10,7 @@ import { LIMITS, AVATAR_SIZE, MAX_AVATAR_BYTES, MEDIA_MARK, MAX_ABOUT, MAX_PINNE
 import { memberIds, friendIdSet, loadChat, relatedUserIds, parseContent, areFriends, requireMember } from '../chat-data.js';
 import { avatarPath, backgroundPath, removeQuietly, writeFileAtomic } from '../files.js';
 import { getState, updateState } from '../user-state.js';
-import { deleteAccount, requestEmailChange, sendVerification } from '../account-actions.js';
+import { deleteAccount, requestEmailChange, sendVerification, endSessions } from '../account-actions.js';
 import { validPushToken, addPushToken, removePushToken } from '../push.js';
 import { reviewLink, reviewOf } from '../reviews.js';
 import { CHANGELOG } from '../version.js';
@@ -89,9 +89,10 @@ router.post('/me/password', json, async (req, res) => {
   const { hash, salt } = await hashPassword(password);
   tx(() => {
     q('UPDATE users SET password_hash = ?, salt = ? WHERE id = ?').run(hash, salt, row.id);
-    q('DELETE FROM refresh_tokens WHERE user_id = ?').run(row.id); // log out other devices
   });
-  issueTokens(req, res, row); // keep this device logged in
+  // Log out every other device right away (4004 = "log in again"), then give this one fresh tokens.
+  await endSessions(row.id, 4004, 'Password changed');
+  issueTokens(req, res, row);
 });
 
 router.post('/me/delete', json, async (req, res) => {

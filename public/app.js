@@ -56,6 +56,7 @@ function freshState() {
     hasMore: new Map(), // chatId -> bool
     unread: new Map(), // chatId -> count
     editingId: null,
+    drafts: new Map(), // chatId -> text you typed there but haven't sent
     attachments: [], // photos/videos waiting to be sent: { file, url, isImage }
     uploading: false,
     avatarVer: new Map(), // userId -> version (cache-buster)
@@ -213,12 +214,21 @@ const chatActivity = (c) => c.lastMessage?.createdAt ?? c.createdAt;
 
 const fmtDuration = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
 
+// "see https://x.org/a)." → the ")." belongs to the sentence; "/Mercury_(planet)" keeps its bracket.
+function trimUrl(url) {
+  const open = { ')': '(', ']': '[', '}': '{' };
+  for (;;) {
+    const last = url.at(-1);
+    if ('.,;:!?'.includes(last) || (open[last] && url.split(open[last]).length < url.split(last).length)) url = url.slice(0, -1);
+    else return url;
+  }
+}
 // Text with clickable links (http/https only). Built from text nodes, so nothing in a message can become HTML.
 function linkify(text) {
   const parts = [];
   let last = 0;
   for (const m of text.matchAll(/https?:\/\/[^\s<>"'`]+/gi)) {
-    const url = m[0].replace(/[.,;:!?)\]}]+$/, '');
+    const url = trimUrl(m[0]);
     let ok = false;
     try {
       ok = ['http:', 'https:'].includes(new URL(url).protocol);
@@ -396,6 +406,7 @@ function resetToAuth() {
   ws?.close();
   $$('dialog[open]').forEach((d) => d.close());
   Object.assign(state, freshState());
+  input.value = '';
   clearAttachment();
   showView('empty');
   showAuth();
@@ -563,6 +574,8 @@ document.addEventListener('close', (e) => {
 async function loadChats() {
   const { chats } = await api('/chats');
   state.chats = new Map(chats.map((c) => [c.id, c]));
+  const looking = document.hidden ? null : state.activeId;
+  state.unread = new Map(chats.filter((c) => c.unread && c.id !== looking).map((c) => [c.id, c.unread]));
   if (state.activeId && !state.chats.has(state.activeId)) closeChat();
   renderChatList();
   if (state.activeId) renderChatHeader();
@@ -739,9 +752,13 @@ async function openChat(id) {
     stopRecording(true);
     cancelEdit();
     clearAttachment();
+    keepDraft();
+    state.activeId = id;
+    input.value = state.drafts.get(id) || '';
+    autosize();
   }
-  state.activeId = id;
   state.unread.delete(id);
+  markRead(id);
   androidApp?.clearChat?.(id); // remove this chat's notifications from the phone
   showView('chat');
   renderChatHeader();
@@ -761,10 +778,21 @@ async function openChat(id) {
   if (matchMedia('(min-width: 761px)').matches) $('#composer-input').focus();
 }
 
+// The message box belongs to one chat at a time.
+function keepDraft() {
+  if (state.activeId) state.drafts.set(state.activeId, input.value);
+}
+// Tell the server you've seen this chat, so the unread number stays gone after a reload.
+function markRead(chatId) {
+  api(`/chats/${chatId}/read`, { method: 'PUT' }).catch(() => {});
+}
+
 function closeChat() {
   stopRecording(true);
   cancelEdit();
   clearAttachment();
+  keepDraft();
+  input.value = '';
   state.activeId = null;
   showView('empty');
   if (state.me) renderChatList();
@@ -1105,14 +1133,18 @@ function applyMessage(msg, isNew = false) {
   }
   // In the Android app in the background the phone's notification already makes a sound.
   if (isNew && msg.senderId !== state.me.id && !isArchived(msg.chatId) && !(appUa && document.hidden)) playSound(viewing ? 'soft' : 'chime');
+  if (isNew && viewing && msg.senderId !== state.me.id) markRead(msg.chatId);
   if (state.activeId === msg.chatId) renderMessages(isNew && msg.senderId === state.me.id ? 'bottom' : 'auto');
   if (state.editingId === msg.id && msg.deleted) cancelEdit();
   renderChatList();
 }
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && state.activeId && state.unread.has(state.activeId)) {
+  if (document.hidden || !state.activeId) return;
+  androidApp?.clearChat?.(state.activeId); // its notification may have arrived while you were away
+  if (state.unread.has(state.activeId)) {
     state.unread.delete(state.activeId);
+    markRead(state.activeId);
     renderChatList();
   }
 });
@@ -1224,7 +1256,9 @@ composer.addEventListener('submit', async (e) => {
         const { message } = await api(`/chats/${chatId}/messages`, { method: 'POST', body: { content: text } });
         applyMessage(message, true);
       } catch (err) {
-        if (!input.value) {
+        // Put the text back where you wrote it, even if you've opened another chat meanwhile.
+        if (state.activeId !== chatId) state.drafts.set(chatId, text);
+        else if (!input.value) {
           input.value = text;
           autosize();
         }
@@ -1507,7 +1541,7 @@ async function sendAttachments(chatId, caption) {
       sent++;
       if (a.url) URL.revokeObjectURL(a.url);
       state.attachments = state.attachments.filter((x) => x !== a);
-      if (sent === 1) {
+      if (sent === 1 && state.activeId === chatId) {
         input.value = '';
         autosize();
       }
@@ -1521,7 +1555,9 @@ async function sendAttachments(chatId, caption) {
     $('#attach-remove').disabled = false;
     $('#attach-btn').disabled = !!state.editingId;
     $('#upload-progress').classList.add('hidden');
-    renderAttachments();
+    // Unsent files never follow you into another chat.
+    if (state.activeId !== chatId) clearAttachment();
+    else renderAttachments();
   }
 }
 
@@ -1580,13 +1616,23 @@ async function finishRecording() {
   if (duration < 1 || !chunks.length) return toast('Hold on a little longer: that recording was too short', true);
   const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'weba';
   const file = new File(chunks, `voice-message.${ext}`, { type: type.split(';')[0] });
+  try {
+    await sendVoice(chatId, file, duration);
+  } catch (err) {
+    // Keep the recording: offer to send it again.
+    confirmAction({
+      action: 'Send again',
+      detail: `Your voice message (${fmtDuration(duration)}) was not sent: ${err.message} Cancel throws it away.`,
+      run: () => sendVoice(chatId, file, duration),
+    });
+  }
+}
+async function sendVoice(chatId, file, duration) {
   state.uploading = true;
   $('#voice-btn').disabled = true;
   try {
     const message = await uploadOne(chatId, file, '', () => {}, { kind: 'voice', duration });
     if (message) applyMessage(message, true);
-  } catch (err) {
-    toast(err.message, true);
   } finally {
     state.uploading = false;
     $('#voice-btn').disabled = false;
@@ -2215,6 +2261,7 @@ function connectWs() {
       return;
     }
     setConn(false);
+    if (state.wsRetry >= 4) goHomeIfServerMoved();
     const delay = Math.min(30000, 1000 * 2 ** state.wsRetry++);
     setTimeout(async () => {
       if (state.ws !== ws || !state.me) return;
@@ -2228,6 +2275,19 @@ function connectWs() {
   });
 }
 
+// The server gets a new *.trycloudflare.com address after a restart: the old one never comes back,
+// so go to the permanent link (it forwards to the new address, or says "offline" and keeps checking).
+async function goHomeIfServerMoved() {
+  const home = changelog?.home;
+  if (!home || !location.hostname.endsWith('.trycloudflare.com') || !navigator.onLine) return;
+  try {
+    if ((await fetch('/theme.js', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(8000) })).ok) return;
+  } catch {
+    /* unreachable */
+  }
+  location.replace(home);
+}
+
 setInterval(() => {
   if (state.ws?.readyState === WebSocket.OPEN) state.ws.send('ping');
 }, 25000);
@@ -2235,9 +2295,13 @@ setInterval(() => {
 async function resync() {
   try {
     await Promise.all([loadChats(), loadFriends()]);
-    // Drop cached history for non-active chats; refresh the active one.
-    for (const id of [...state.messages.keys()]) if (id !== state.activeId) state.messages.delete(id);
-    if (state.activeId) await loadMessages(state.activeId);
+    // Drop all cached history (more than a page may have arrived meanwhile) and load the open chat again.
+    state.messages.clear();
+    state.hasMore.clear();
+    if (state.activeId) {
+      await loadMessages(state.activeId);
+      if (!document.hidden) markRead(state.activeId);
+    }
   } catch {
     /* will retry on next reconnect */
   }
@@ -2258,6 +2322,9 @@ function handleEvent(ev) {
     }
     case 'chat:remove':
       removeChat(ev.chatId);
+      break;
+    case 'chat:read': // seen on another of your devices
+      if (state.unread.delete(ev.chatId)) renderChatList();
       break;
     case 'friends:update':
       loadFriends().catch(() => {});
@@ -2307,10 +2374,11 @@ function gateCommon(kind) {
   $$('dialog[open]').forEach((d) => d.close());
   $('#app-view').classList.add('hidden');
   $('#auth-view').classList.add('hidden');
+  const same = !$('#gate-view').classList.contains('hidden') && !$(`#gate-${kind}`).classList.contains('hidden');
   $('#gate-view').classList.remove('hidden');
   $('#gate-verify').classList.toggle('hidden', kind !== 'verify');
   $('#gate-banned').classList.toggle('hidden', kind !== 'banned');
-  $('#gate-error').textContent = '';
+  if (!same) $('#gate-error').textContent = ''; // checking again every few seconds keeps your error visible
 }
 function showVerifyGate() {
   gateCommon('verify');
@@ -2457,6 +2525,7 @@ async function refreshMe() {
   try {
     const { user } = await api('/me');
     Object.assign(state.me, user);
+    if (user.emailVerified === false) return showVerifyGate();
     renderMe();
     if (settingsDialog.open) {
       renderSettingsProfile();
@@ -2526,7 +2595,7 @@ function nextUsernameChange() {
 function renderUsernameForm() {
   const f = $('#username-form');
   const wait = nextUsernameChange() > Date.now();
-  $('#username-hint').textContent = wait
+  $('#username-change-hint').textContent = wait
     ? `You changed your username recently. Next change possible on ${new Date(nextUsernameChange()).toLocaleDateString()}.`
     : `Your friends and chats stay the same. You can change it once every ${USERNAME_DAYS} days.`;
   f.username.disabled = f.password.disabled = wait;
