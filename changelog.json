@@ -9,7 +9,8 @@
       "Files that are still sending stay in their own chat, and you can keep writing in other chats.",
       "Double-taps no longer make two groups or show false errors.",
       "Smaller fixes: photos on narrow screens, removed group members, deleted profiles, password reset and the voice message error box."
-    ]
+    ],
+    "date": "2026-12-29"
   },
   {
     "version": "2.0.0",
