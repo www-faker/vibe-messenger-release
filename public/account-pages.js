@@ -153,7 +153,10 @@ function resetPage() {
       } catch (err) {
         errEl.textContent = err.message;
         if (err.status === 400 && /link/i.test(err.message)) {
-          // Expired or used link: offer a fresh one.
+          // Expired or used link: offer a fresh one instead of the password form.
+          $('#request-error').textContent = err.message;
+          $('#page-subtitle').textContent = "Let's send you a new link.";
+          show('#newpass-form', false);
           show('#request-form');
         }
       }

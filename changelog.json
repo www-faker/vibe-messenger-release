@@ -1,5 +1,17 @@
 [
   {
+    "version": "2.1.0",
+    "changes": [
+      "Fixed: the message box was squashed when you opened a chat.",
+      "Fixed: double-tapping the microphone broke voice messages.",
+      "The app now asks before throwing away a recording.",
+      "Back now works properly on Friends, Archived and pop-up windows.",
+      "Files that are still sending stay in their own chat, and you can keep writing in other chats.",
+      "Double-taps no longer make two groups or show false errors.",
+      "Smaller fixes: photos on narrow screens, removed group members, deleted profiles, password reset and the voice message error box."
+    ]
+  },
+  {
     "version": "2.0.0",
     "date": "2026-12-28",
     "changes": [

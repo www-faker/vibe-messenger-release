@@ -59,6 +59,8 @@ function freshState() {
     drafts: new Map(), // chatId -> text you typed there but haven't sent
     attachments: [], // photos/videos waiting to be sent: { file, url, isImage }
     uploading: false,
+    uploadChat: null, // chat whose files are being sent right now
+    uploadText: '', // "Sending 1 of 3…"
     avatarVer: new Map(), // userId -> version (cache-buster)
     ws: null,
     wsRetry: 0,
@@ -258,8 +260,11 @@ function messagePreview(m) {
 const confirmDialog = $('#confirm-dialog');
 let confirmHandler = null;
 
-function confirmAction({ action, detail = '', password = false, run }) {
-  $('#confirm-title').textContent = `Are you sure? (${action})`;
+function confirmAction({ action, detail = '', password = false, run, title, cancel = 'Cancel', safe = false }) {
+  $('#confirm-title').textContent = title || `Are you sure? (${action})`;
+  $('#confirm-cancel').textContent = cancel;
+  $('#confirm-ok').classList.toggle('danger-solid', !safe);
+  $('#confirm-ok').classList.toggle('primary', safe);
   $('#confirm-detail').textContent = detail;
   $('#confirm-ok').textContent = action;
   $('#confirm-error').textContent = '';
@@ -500,6 +505,7 @@ $('#changelog-dialog').addEventListener('close', () => {
 function setTab(tab) {
   $$('.side-tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   for (const t of ['chats', 'friends']) $(`#tab-${t}`).classList.toggle('hidden', tab !== t);
+  syncBackStep();
 }
 $$('.side-tabs button').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
 
@@ -517,14 +523,18 @@ function showView(view) {
    Whatever is open on top (a menu, settings, the photo viewer, a chat on a phone) is closed first.
    Browsers: while something is open there is exactly one extra history entry, so Back closes it.
    Android app: the app calls window.vmBack() and only leaves the app when it returns false. */
-const topDialog = () => [...document.querySelectorAll('dialog[open]')].pop();
-const layersOpen = () => !!topDialog() || !!(state.activeId && narrowScreen.matches);
+const dialogStack = []; // in the order they were opened
+const topDialog = () => dialogStack.findLast((d) => d.open);
+const inSubList = () => !!state.me && !$('#app-view').classList.contains('hidden') && (state.showArchived || !$('#tab-friends').classList.contains('hidden'));
+const layersOpen = () => !!topDialog() || !!(state.activeId && narrowScreen.matches) || inSubList();
 let droppingStep = false;
+const syncBackStep = () => setTimeout(() => (layersOpen() ? ensureBackStep() : dropBackStep()), 0);
 function ensureBackStep() {
   if (layersOpen() && !history.state?.vmBack) history.pushState({ vmBack: true }, '');
 }
 function dropBackStep() {
-  if (history.state?.vmBack && !layersOpen()) {
+  // Two things can close at once: go back only one step for them, never out of the app.
+  if (!droppingStep && history.state?.vmBack && !layersOpen()) {
     droppingStep = true;
     history.back();
   }
@@ -537,7 +547,7 @@ window.vmBack = () => {
     return true;
   }
   if (state.activeId && narrowScreen.matches) {
-    closeChat();
+    leaveRecording(closeChat);
     return true;
   }
   if (!state.me || $('#app-view').classList.contains('hidden')) return false;
@@ -555,6 +565,7 @@ window.vmBack = () => {
 window.addEventListener('popstate', () => {
   if (droppingStep) {
     droppingStep = false;
+    ensureBackStep(); // something was opened while we were going back
     return;
   }
   window.vmBack();
@@ -564,6 +575,9 @@ window.addEventListener('popstate', () => {
 const nativeShowModal = HTMLDialogElement.prototype.showModal;
 HTMLDialogElement.prototype.showModal = function showModal() {
   nativeShowModal.call(this);
+  const i = dialogStack.indexOf(this);
+  if (i >= 0) dialogStack.splice(i, 1);
+  dialogStack.push(this);
   ensureBackStep();
 };
 document.addEventListener('close', (e) => {
@@ -583,6 +597,7 @@ async function loadChats() {
 
 function renderChatList() {
   if (!state.me) return;
+  syncBackStep(); // the archive is a back step
   const list = $('#chat-list');
   // Your private chat is always on top, then the chats you pinned (newest pin first), then the rest by latest activity.
   const pins = pinnedIds();
@@ -748,6 +763,7 @@ $('#chat-menu-btn').addEventListener('click', () => {
 
 async function openChat(id) {
   if (!state.chats.has(id)) return;
+  if (state.activeId !== id && recording()) return leaveRecording(() => openChat(id));
   if (state.activeId !== id) {
     stopRecording(true);
     cancelEdit();
@@ -755,12 +771,13 @@ async function openChat(id) {
     keepDraft();
     state.activeId = id;
     input.value = state.drafts.get(id) || '';
-    autosize();
+    renderAttachments();
   }
   state.unread.delete(id);
   markRead(id);
   androidApp?.clearChat?.(id); // remove this chat's notifications from the phone
   showView('chat');
+  autosize(); // only works once the box is on screen
   renderChatHeader();
   renderChatList();
 
@@ -800,7 +817,7 @@ function closeChat() {
 
 $$('.back-btn').forEach((b) =>
   b.addEventListener('click', () => {
-    closeChat();
+    leaveRecording(closeChat);
   }),
 );
 
@@ -1211,7 +1228,7 @@ const input = $('#composer-input');
 
 function autosize() {
   input.style.height = 'auto';
-  input.style.height = Math.min(input.scrollHeight, 160) + 'px';
+  if (input.scrollHeight) input.style.height = Math.min(input.scrollHeight, 160) + 'px'; // 0 = hidden
 }
 input.addEventListener('input', autosize);
 
@@ -1235,12 +1252,12 @@ input.addEventListener('keydown', (e) => {
 
 composer.addEventListener('submit', async (e) => {
   e.preventDefault();
-  if (!state.activeId || state.uploading) return;
+  if (!state.activeId || (state.uploading && state.activeId === state.uploadChat)) return;
   const text = input.value.trim();
   const chatId = state.activeId;
   const sendBtn = $('#send-btn');
 
-  if (state.attachments.length) return sendAttachments(chatId, text);
+  if (shownAttachments().length) return state.uploading ? toast('Wait until the other upload finishes', true) : sendAttachments(chatId, text);
   if (!text && !state.editingId) return;
 
   sendBtn.disabled = true;
@@ -1367,7 +1384,8 @@ chatView.addEventListener('drop', (e) => {
 });
 
 function addAttachments(files) {
-  if (state.uploading || !files.length) return;
+  if (!files.length) return;
+  if (state.uploading) return toast('Wait until the other upload finishes', true);
   cancelEdit();
   for (const file of files) {
     if (state.attachments.length >= MAX_FILES) {
@@ -1411,10 +1429,21 @@ function removeAttachment(item) {
   renderAttachments();
 }
 
+// While files are being sent, they are shown only in the chat they are going to.
+const uploadElsewhere = () => state.uploading && state.uploadChat !== null && state.uploadChat !== state.activeId;
+const shownAttachments = () => (uploadElsewhere() ? [] : state.attachments);
+function syncComposerBusy() {
+  const here = state.uploading && state.uploadChat === state.activeId;
+  $('#send-btn').disabled = here;
+  $('#attach-remove').disabled = here;
+  $('#attach-btn').disabled = here || !!state.editingId;
+}
 function renderAttachments() {
-  const list = state.attachments;
+  const list = shownAttachments();
+  syncComposerBusy();
   $('#attach-preview').classList.toggle('hidden', !list.length);
-  input.placeholder = list.length ? 'Add a caption (optional)…' : 'Write a message…';
+  input.placeholder = list.length ? 'Add a caption…' : 'Write a message…';
+  autosize();
   $('#attach-thumb').replaceChildren(
     ...list.map((a) =>
       el(
@@ -1440,7 +1469,7 @@ function renderAttachments() {
   if (docs) parts.push(docs === 1 ? list.find((a) => a.isDoc).file.name : `${docs} documents`);
   $('#attach-name').textContent = parts.join(' + ');
   const total = list.reduce((n, a) => n + a.file.size, 0);
-  $('#attach-size').textContent = `${fmtSize(total)}${list.length < MAX_FILES ? ' · 📎 to add more' : ''}`;
+  $('#attach-size').textContent = state.uploading ? state.uploadText : `${fmtSize(total)}${list.length < MAX_FILES ? ' · 📎 to add more' : ''}`;
 }
 
 function clearAttachment() {
@@ -1522,18 +1551,17 @@ async function sendAttachments(chatId, caption) {
   const visual = items.filter((a) => !a.isDoc);
   const album = visual.length > 1 ? crypto.randomUUID() : null;
   state.uploading = true;
-  const sendBtn = $('#send-btn');
-  sendBtn.disabled = true;
-  $('#attach-remove').disabled = true;
-  $('#attach-btn').disabled = true;
-  renderAttachments(); // greys out the × buttons
+  state.uploadChat = chatId;
+  state.uploadText = 'Sending…';
+  renderAttachments(); // greys out the buttons
   $('#upload-progress').classList.remove('hidden');
   const bar = $('#upload-bar');
   bar.style.width = '0%';
   let sent = 0;
   try {
     for (const [i, a] of items.entries()) {
-      $('#attach-size').textContent = items.length > 1 ? `Sending ${i + 1} of ${items.length}…` : 'Sending…';
+      state.uploadText = items.length > 1 ? `Sending ${i + 1} of ${items.length}…` : 'Sending…';
+      if (!uploadElsewhere()) $('#attach-size').textContent = state.uploadText;
       const message = await uploadOne(chatId, a.file, sent === 0 ? caption : '', (p) => {
         bar.style.width = `${Math.round(((i + p) / items.length) * 100)}%`;
       }, album && !a.isDoc ? { album } : {});
@@ -1541,19 +1569,20 @@ async function sendAttachments(chatId, caption) {
       sent++;
       if (a.url) URL.revokeObjectURL(a.url);
       state.attachments = state.attachments.filter((x) => x !== a);
-      if (sent === 1 && state.activeId === chatId) {
-        input.value = '';
-        autosize();
+      if (sent === 1) {
+        if (state.activeId === chatId) {
+          input.value = '';
+          autosize();
+        } else if (state.drafts.get(chatId)?.trim() === caption) state.drafts.delete(chatId); // the caption went
       }
       applyMessage(message, true);
     }
   } catch (err) {
-    toast(sent ? `${err.message} (${sent} of ${items.length} sent, the rest are still here)` : err.message, true);
+    const rest = state.activeId === chatId ? 'the rest are still here' : 'send the rest again';
+    toast(sent ? `${err.message} (${sent} of ${items.length} sent, ${rest})` : err.message, true);
   } finally {
     state.uploading = false;
-    sendBtn.disabled = false;
-    $('#attach-remove').disabled = false;
-    $('#attach-btn').disabled = !!state.editingId;
+    state.uploadChat = null;
     $('#upload-progress').classList.add('hidden');
     // Unsent files never follow you into another chat.
     if (state.activeId !== chatId) clearAttachment();
@@ -1574,19 +1603,26 @@ function showRecording(on) {
   composer.classList.toggle('hidden', on);
 }
 async function startRecording() {
-  if (rec.recorder || state.uploading || !state.activeId) return;
+  if (rec.recorder || rec.starting || state.uploading || !state.activeId) return;
   if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) return toast("This browser can't record voice messages", true);
+  const chatId = state.activeId;
+  let stream;
+  rec.starting = true; // a double tap must not start a second recorder
   try {
-    rec.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (err) {
     const denied = err?.name === 'NotAllowedError' || err?.name === 'SecurityError';
     return toast(denied ? 'Allow the microphone to record voice messages (in the browser or phone settings)' : 'No microphone found', true);
+  } finally {
+    rec.starting = false;
   }
+  if (state.activeId !== chatId) return stream.getTracks().forEach((t) => t.stop()); // left while it was asking
+  rec.stream = stream;
   const mimeType = voiceMime();
   rec.recorder = new MediaRecorder(rec.stream, mimeType ? { mimeType, audioBitsPerSecond: 32000 } : undefined);
   rec.chunks = [];
   rec.cancelled = false;
-  rec.chatId = state.activeId;
+  rec.chatId = chatId;
   rec.recorder.addEventListener('dataavailable', (e) => e.data.size && rec.chunks.push(e.data));
   rec.recorder.addEventListener('stop', finishRecording);
   rec.recorder.start(1000);
@@ -1598,6 +1634,21 @@ async function startRecording() {
     if (sec >= MAX_VOICE_SEC) stopRecording(false); // max length: sends what you have
   }, 250);
   showRecording(true);
+}
+const recording = () => !!rec.recorder && !rec.cancelled;
+// Leaving the chat would throw the recording away, so ask first.
+function leaveRecording(then) {
+  if (!recording()) return then();
+  confirmAction({
+    title: 'Delete this recording?',
+    detail: 'You are still recording a voice message. Leaving the chat throws it away.',
+    action: 'Delete',
+    cancel: 'Keep recording',
+    run: async () => {
+      stopRecording(true);
+      then();
+    },
+  });
 }
 function stopRecording(cancel) {
   if (!rec.recorder) return;
@@ -1621,14 +1672,18 @@ async function finishRecording() {
   } catch (err) {
     // Keep the recording: offer to send it again.
     confirmAction({
+      title: 'Voice message not sent',
       action: 'Send again',
-      detail: `Your voice message (${fmtDuration(duration)}) was not sent: ${err.message} Cancel throws it away.`,
+      cancel: 'Delete recording',
+      safe: true,
+      detail: `Your ${fmtDuration(duration)} voice message was not sent. ${err.message}`,
       run: () => sendVoice(chatId, file, duration),
     });
   }
 }
 async function sendVoice(chatId, file, duration) {
   state.uploading = true;
+  state.uploadChat = null; // a voice message has no file preview
   $('#voice-btn').disabled = true;
   try {
     const message = await uploadOne(chatId, file, '', () => {}, { kind: 'voice', duration });
@@ -1662,13 +1717,18 @@ function smallBtn(label, onclick, extra = '') {
   return el('button', { class: `btn ghost small ${extra}`, text: label, onclick });
 }
 
-async function friendAction(fn) {
+const friendBusy = new Set(); // a double tap must not send the same request twice
+async function friendAction(userId, fn) {
+  if (friendBusy.has(userId)) return;
+  friendBusy.add(userId);
   try {
     await fn();
     await loadFriends();
   } catch (err) {
     toast(err.message, true);
     throw err;
+  } finally {
+    friendBusy.delete(userId);
   }
 }
 
@@ -1686,8 +1746,8 @@ function renderFriends() {
       ? incoming.map((u) =>
           personRow(
             u,
-            el('button', { class: 'btn primary small', text: 'Accept', onclick: () => friendAction(() => api(`/friends/${u.id}/accept`, { method: 'POST' })).catch(() => {}) }),
-            smallBtn('Decline', () => friendAction(() => api(`/friends/${u.id}`, { method: 'DELETE' })).catch(() => {})),
+            el('button', { class: 'btn primary small', text: 'Accept', onclick: () => friendAction(u.id, () => api(`/friends/${u.id}/accept`, { method: 'POST' })).catch(() => {}) }),
+            smallBtn('Decline', () => friendAction(u.id, () => api(`/friends/${u.id}`, { method: 'DELETE' })).catch(() => {})),
           ),
         )
       : [emptyLi('No pending requests')]),
@@ -1695,7 +1755,7 @@ function renderFriends() {
 
   $('#outgoing-list').replaceChildren(
     ...(outgoing.length
-      ? outgoing.map((u) => personRow(u, smallBtn('Cancel', () => friendAction(() => api(`/friends/${u.id}`, { method: 'DELETE' })).catch(() => {}))))
+      ? outgoing.map((u) => personRow(u, smallBtn('Cancel', () => friendAction(u.id, () => api(`/friends/${u.id}`, { method: 'DELETE' })).catch(() => {}))))
       : [emptyLi('No sent requests')]),
   );
 
@@ -1711,7 +1771,7 @@ function renderFriends() {
                 confirmAction({
                   action: 'Remove friend',
                   detail: `${u.username} will be removed from your friends. You won't be able to message each other until you're friends again.`,
-                  run: () => friendAction(() => api(`/friends/${u.id}`, { method: 'DELETE' })),
+                  run: () => friendAction(u.id, () => api(`/friends/${u.id}`, { method: 'DELETE' })),
                 }),
               'danger',
             ),
@@ -1730,7 +1790,9 @@ $('#add-friend-form').addEventListener('submit', async (e) => {
   const form = e.target;
   const msg = $('#friend-msg');
   const username = form.username.value.trim();
-  if (!username) return;
+  const button = form.querySelector('[type=submit], button');
+  if (!username || button.disabled) return;
+  button.disabled = true;
   msg.classList.remove('err');
   try {
     const res = await api('/friends/request', { method: 'POST', body: { username } });
@@ -1740,6 +1802,8 @@ $('#add-friend-form').addEventListener('submit', async (e) => {
   } catch (err) {
     msg.textContent = err.message;
     msg.classList.add('err');
+  } finally {
+    button.disabled = false;
   }
 });
 
@@ -1781,6 +1845,9 @@ $('#group-form').addEventListener('submit', async (e) => {
   const err = $('#group-error');
   if (!name) return (err.textContent = 'Give your group a name');
   if (!memberIds.length) return (err.textContent = 'Pick at least one friend');
+  const button = form.querySelector('[type=submit]');
+  if (button.disabled) return;
+  button.disabled = true;
   try {
     const { chat } = await api('/chats/group', { method: 'POST', body: { name, memberIds } });
     state.chats.set(chat.id, chat);
@@ -1789,6 +1856,8 @@ $('#group-form').addEventListener('submit', async (e) => {
     openChat(chat.id);
   } catch (ex) {
     err.textContent = ex.message;
+  } finally {
+    button.disabled = false;
   }
 });
 
@@ -2034,6 +2103,7 @@ async function openProfile(userId) {
   try {
     ({ profile } = await api(`/users/${userId}/profile`));
   } catch (err) {
+    if (dialog.open && profileShownId === userId) dialog.close(); // the account is gone
     toast(err.message, true);
     return;
   }
@@ -2074,7 +2144,8 @@ async function openProfile(userId) {
       type: 'button', class: 'btn primary', disabled: pending,
       text: pending ? 'Friend request sent' : incoming ? '✓ Accept friend request' : '+ Add friend',
       onclick: async (e) => {
-        e.currentTarget.disabled = true;
+        const button = e.currentTarget;
+        button.disabled = true;
         try {
           const res = await api('/friends/request', { method: 'POST', body: { username: profile.username } });
           toast(res.status === 'accepted' ? `You and ${profile.username} are now friends! 🎉` : `Friend request sent to ${profile.username}`);
@@ -2082,7 +2153,7 @@ async function openProfile(userId) {
           openProfile(profile.id);
         } catch (err) {
           toast(err.message, true);
-          e.currentTarget.disabled = false;
+          button.disabled = false;
         }
       },
     }));
@@ -2327,7 +2398,11 @@ function handleEvent(ev) {
       if (state.unread.delete(ev.chatId)) renderChatList();
       break;
     case 'friends:update':
-      loadFriends().catch(() => {});
+      loadFriends()
+        .then(() => {
+          if (profileShownId && $('#profile-dialog').open) openProfile(profileShownId); // may be changed or deleted
+        })
+        .catch(() => {});
       break;
     case 'avatar:update':
       bumpAvatar(ev.userId, ev.v);

@@ -731,7 +731,7 @@ label textarea { margin-top: 6px; color: var(--text); font-weight: 400; font-siz
 .check-row input { width: auto; margin: 0; }
 
 /* ===================== Albums (several photos sent together) ===================== */
-.album { display: grid; gap: 3px; width: min(320px, 70vw); border-radius: 12px; overflow: hidden; }
+.album { display: grid; gap: 3px; width: min(320px, 70vw); max-width: 100%; border-radius: 12px; overflow: hidden; }
 .album.n2 { grid-template-columns: 1fr 1fr; aspect-ratio: 2 / 1; }
 .album.n3 { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; aspect-ratio: 1; }
 .album.n3 .album-tile:first-child { grid-row: span 2; }
